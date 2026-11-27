@@ -1,9 +1,10 @@
 import pytest
 from cryptography.fernet import Fernet
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from password_manager.crypto import unwrap_data_key
+from password_manager.crypto import unwrap_data_key, wrap_data_key
 from password_manager.passwd import change_master_password
+from password_manager.storage import Storage
 
 
 # The current password is checked exactly as at login (authenticate_user: the AES-GCM unwrap is the password check),
@@ -52,3 +53,26 @@ def test_change_master_password_rewraps_the_data_key_with_a_fresh_salt_leaving_t
     assert saved["bob"] == users["bob"]
     load_vault.assert_not_called()
     save_vault.assert_not_called()
+
+
+# An interrupted pm rotate-key leaves the new key as pending_wrapped_key, wrapped under the same password and kdf as
+# wrapped_key, and login finishes the rotation only when the vault decrypts with it. Here the vault is still under the
+# old key, so login keeps both keys; the change must re-wrap both under the new password and the new kdf, or a vault
+# that does move to the pending key (the Postgres one, say) could never be opened again.
+@pytest.mark.unit
+def test_change_master_password_rewraps_a_pending_wrapped_key_too(make_v2_user):
+    old_key, pending_key = Fernet.generate_key(), Fernet.generate_key()
+    record = make_v2_user(data_key=old_key)["alice"]
+    users = {"alice": {**record, "pending_wrapped_key": wrap_data_key(pending_key, "alice_wonderland", record["kdf"])}}
+    vault = {"alice": {"github": {"password": Fernet(old_key).encrypt(b"pw-1").decode()}}}
+    costs = {"time_cost": 1, "memory_cost": 64, "parallelism": 1}
+    with patch("password_manager.user.load_users", return_value=users), \
+         patch("password_manager.user.get_storage", return_value=Storage(load_vault=lambda: vault, save_vault=Mock(), backup_vault=Mock())), \
+         patch("password_manager.passwd.load_users", return_value=users), \
+         patch("password_manager.user.ARGON2_PARAMS", costs), \
+         patch("password_manager.passwd.save_users") as save_users:
+        change_master_password("alice", "alice_wonderland", "new-made-up-password")
+
+    saved = save_users.call_args.args[0]["alice"]
+    assert unwrap_data_key(saved["wrapped_key"], "new-made-up-password", saved["kdf"]) == old_key
+    assert unwrap_data_key(saved["pending_wrapped_key"], "new-made-up-password", saved["kdf"]) == pending_key
