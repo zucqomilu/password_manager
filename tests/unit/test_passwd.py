@@ -3,7 +3,7 @@ from cryptography.fernet import Fernet
 from unittest.mock import Mock, patch
 
 from password_manager.crypto import unwrap_data_key, wrap_data_key
-from password_manager.passwd import change_master_password
+from password_manager.passwd import PasswordChangeAborted, change_master_password
 from password_manager.storage import Storage
 
 
@@ -76,3 +76,20 @@ def test_change_master_password_rewraps_a_pending_wrapped_key_too(make_v2_user):
     saved = save_users.call_args.args[0]["alice"]
     assert unwrap_data_key(saved["wrapped_key"], "new-made-up-password", saved["kdf"]) == old_key
     assert unwrap_data_key(saved["pending_wrapped_key"], "new-made-up-password", saved["kdf"]) == pending_key
+
+
+# A v1 record has no wrapped key and no kdf: its password is the PBKDF2 verifier and its key is derived from the
+# password, so there is nothing to re-wrap. Login upgrades it only when users.json can be backed up first, so one can
+# still be there after the password check. The change refuses it with the fix and writes nothing.
+@pytest.mark.unit
+def test_change_master_password_refuses_a_v1_record(make_user):
+    with patch("password_manager.passwd.authenticate_user", return_value=Fernet.generate_key()), \
+         patch("password_manager.passwd.load_users", return_value=make_user()), \
+         patch("password_manager.passwd.backup_users") as backup_users, \
+         patch("password_manager.passwd.save_users") as save_users:
+        with pytest.raises(PasswordChangeAborted,
+                           match=r"^'alice' still has a v1 user record; run `pm login` once to upgrade it, then change the password again$"):
+            change_master_password("alice", "alice_wonderland", "new-made-up-password")
+
+    backup_users.assert_not_called()
+    save_users.assert_not_called()
