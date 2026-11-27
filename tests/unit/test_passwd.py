@@ -1,6 +1,8 @@
 import pytest
+from cryptography.fernet import Fernet
 from unittest.mock import patch
 
+from password_manager.crypto import unwrap_data_key
 from password_manager.passwd import change_master_password
 
 
@@ -20,3 +22,33 @@ def test_change_master_password_refuses_a_wrong_current_password_and_writes_noth
     backup_users.assert_not_called()
     save_users.assert_not_called()
     login_save_users.assert_not_called()
+
+
+# The same data key, wrapped under the new password with a fresh random salt and the current Argon2id costs: the new
+# password unwraps it, the old one no longer does, and the vault is never read or written, since every entry stays
+# encrypted under that same key. Other users' records are left exactly as they were. The costs are patched small to
+# keep the test fast; users.json is a stand-in, and the passwords are made up.
+@pytest.mark.unit
+def test_change_master_password_rewraps_the_data_key_with_a_fresh_salt_leaving_the_vault_untouched(make_v2_user):
+    key = Fernet.generate_key()
+    users = {**make_v2_user(data_key=key), **make_v2_user(username="bob", password="bobs-made-up-password")}
+    costs = {"time_cost": 1, "memory_cost": 64, "parallelism": 1}
+    with patch("password_manager.user.load_users", return_value=users), \
+         patch("password_manager.passwd.load_users", return_value=users), \
+         patch("password_manager.user.ARGON2_PARAMS", costs), \
+         patch("password_manager.passwd.save_users") as save_users, \
+         patch("password_manager.storage.load_vault") as load_vault, \
+         patch("password_manager.storage.save_vault") as save_vault:
+        change_master_password("alice", "alice_wonderland", "new-made-up-password")
+
+    saved = save_users.call_args.args[0]
+    record = saved["alice"]
+    assert record["version"] == 2
+    assert {field: value for field, value in record["kdf"].items() if field != "salt"} == costs
+    assert record["kdf"]["salt"] != users["alice"]["kdf"]["salt"]
+    assert unwrap_data_key(record["wrapped_key"], "new-made-up-password", record["kdf"]) == key
+    with pytest.raises(ValueError):
+        unwrap_data_key(record["wrapped_key"], "alice_wonderland", record["kdf"])
+    assert saved["bob"] == users["bob"]
+    load_vault.assert_not_called()
+    save_vault.assert_not_called()
