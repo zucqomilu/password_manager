@@ -111,3 +111,19 @@ def test_change_master_password_stops_and_writes_nothing_when_users_json_could_n
             change_master_password("alice", "alice_wonderland", "new-made-up-password")
 
     save_users.assert_not_called()
+
+
+# users.json is read again after the password check, since login may just have rewritten it; a file that turned
+# corrupt or unreadable in between gives None. The change refuses it with the reason, not a TypeError traceback, before
+# backing anything up or writing, so the current password keeps working.
+@pytest.mark.unit
+def test_change_master_password_refuses_and_writes_nothing_when_users_json_cannot_be_read_after_the_password_check():
+    with patch("password_manager.passwd.authenticate_user", return_value=Fernet.generate_key()), \
+         patch("password_manager.passwd.load_users", return_value=None), \
+         patch("password_manager.passwd.backup_users") as backup_users, \
+         patch("password_manager.passwd.save_users") as save_users:
+        with pytest.raises(PasswordChangeAborted, match="^users.json could not be read; nothing was changed$"):
+            change_master_password("alice", "alice_wonderland", "new-made-up-password")
+
+    backup_users.assert_not_called()
+    save_users.assert_not_called()

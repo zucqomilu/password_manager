@@ -21,14 +21,17 @@ def with_pending_rewrapped(record, old_record, current_password, new_password):
 # The current password is checked exactly as at login, before anything is backed up or written; a wrong one raises
 # login's ValueError. The key is the one login returns (in use, even right after it finished a rotation), and
 # make_v2_record gives it a fresh random salt and the current Argon2id costs, as at registration. users.json is read
-# again after the check, since login may just have rewritten it. A v1 record (left when login could not back up
-# users.json to upgrade it) has no wrapped key to re-wrap and is refused. users.json is backed up last, right before
-# the only write: the backup still opens with the current password, the way back from a mistyped new one, and no
-# backup means no change. save_users() returns silently on a validation failure, so the record is read back: anything
-# but the whole new record (or an unreadable file) is reported, never a change that did not happen.
+# again after the check, since login may just have rewritten it; one that cannot be read is refused. A v1 record (left
+# when login could not back up users.json to upgrade it) has no wrapped key to re-wrap and is refused. users.json is
+# backed up last, right before the only write: the backup still opens with the current password, the way back from a
+# mistyped new one, and no backup means no change. save_users() returns silently on a validation failure, so the
+# record is read back: anything but the whole new record (or an unreadable file) is reported, never a change that did
+# not happen.
 def change_master_password(username, current_password, new_password):
     data_key = authenticate_user(username, current_password)
     users = load_users()
+    if users is None:
+        raise PasswordChangeAborted("users.json could not be read; nothing was changed")
     if users[username].get("version") != 2:
         raise PasswordChangeAborted(f"'{username}' still has a v1 user record; run `pm login` once to upgrade it, "
                                     "then change the password again")
