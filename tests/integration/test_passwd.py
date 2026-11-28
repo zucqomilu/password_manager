@@ -37,3 +37,21 @@ def test_change_master_password_keeps_the_old_password_when_the_save_did_not_tak
     assert authenticate_user("alice", "alice_wonderland") == key
     with pytest.raises(ValueError, match="^Incorrect password.$"):
         authenticate_user("alice", "new-made-up-password")
+
+
+# The whole change through the real files and the CLI: after it, logging in with the old password fails like any wrong
+# password, logging in with the new one succeeds, and the entry saved before the change still reads back, since the
+# vault stays under the same data key. A logout first, so the logins are checked from a locked agent.
+@pytest.mark.integration
+def test_login_works_with_the_new_password_and_fails_with_the_old_one_after_a_change(set_test_env, monkeypatch, capsys):
+    build_vault(monkeypatch)
+    change_master_password("alice", "alice_wonderland", "new-made-up-password")
+    main(["logout"])
+    capsys.readouterr()
+
+    main(["login", "--username", "alice", "--password", "alice_wonderland"])
+    assert "Login failed: Incorrect password." in capsys.readouterr().out
+    main(["login", "--username", "alice", "--password", "new-made-up-password"])
+    assert "Login successful. Welcome, alice!" in capsys.readouterr().out
+    main(["get", "github", "--show"])
+    assert "Password: test-only-pass-1" in capsys.readouterr().out
