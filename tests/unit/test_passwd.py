@@ -28,17 +28,17 @@ def test_change_master_password_refuses_a_wrong_current_password_and_writes_noth
 # The same data key, wrapped under the new password with a fresh random salt and the current Argon2id costs: the new
 # password unwraps it, the old one no longer does, and the vault is never read or written, since every entry stays
 # encrypted under that same key. Other users' records are left exactly as they were. The costs are patched small to
-# keep the test fast; users.json is a stand-in, and the passwords are made up.
+# keep the test fast; users.json is a stand-in that reads back what was saved, and the passwords are made up.
 @pytest.mark.unit
 def test_change_master_password_rewraps_the_data_key_with_a_fresh_salt_leaving_the_vault_untouched(make_v2_user):
     key = Fernet.generate_key()
     users = {**make_v2_user(data_key=key), **make_v2_user(username="bob", password="bobs-made-up-password")}
-    costs = {"time_cost": 1, "memory_cost": 64, "parallelism": 1}
+    costs, store = {"time_cost": 1, "memory_cost": 64, "parallelism": 1}, {"users": users}
     with patch("password_manager.user.load_users", return_value=users), \
-         patch("password_manager.passwd.load_users", return_value=users), \
+         patch("password_manager.passwd.load_users", side_effect=lambda: store["users"]), \
          patch("password_manager.user.ARGON2_PARAMS", costs), \
          patch("password_manager.passwd.backup_users", return_value="users_backup.json"), \
-         patch("password_manager.passwd.save_users") as save_users, \
+         patch("password_manager.passwd.save_users", side_effect=lambda saved: store.update(users=saved)) as save_users, \
          patch("password_manager.storage.load_vault") as load_vault, \
          patch("password_manager.storage.save_vault") as save_vault:
         change_master_password("alice", "alice_wonderland", "new-made-up-password")
@@ -66,13 +66,13 @@ def test_change_master_password_rewraps_a_pending_wrapped_key_too(make_v2_user):
     record = make_v2_user(data_key=old_key)["alice"]
     users = {"alice": {**record, "pending_wrapped_key": wrap_data_key(pending_key, "alice_wonderland", record["kdf"])}}
     vault = {"alice": {"github": {"password": Fernet(old_key).encrypt(b"pw-1").decode()}}}
-    costs = {"time_cost": 1, "memory_cost": 64, "parallelism": 1}
+    costs, store = {"time_cost": 1, "memory_cost": 64, "parallelism": 1}, {"users": users}
     with patch("password_manager.user.load_users", return_value=users), \
          patch("password_manager.user.get_storage", return_value=Storage(load_vault=lambda: vault, save_vault=Mock(), backup_vault=Mock())), \
-         patch("password_manager.passwd.load_users", return_value=users), \
+         patch("password_manager.passwd.load_users", side_effect=lambda: store["users"]), \
          patch("password_manager.user.ARGON2_PARAMS", costs), \
          patch("password_manager.passwd.backup_users", return_value="users_backup.json"), \
-         patch("password_manager.passwd.save_users") as save_users:
+         patch("password_manager.passwd.save_users", side_effect=lambda saved: store.update(users=saved)) as save_users:
         change_master_password("alice", "alice_wonderland", "new-made-up-password")
 
     saved = save_users.call_args.args[0]["alice"]

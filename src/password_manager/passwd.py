@@ -24,7 +24,8 @@ def with_pending_rewrapped(record, old_record, current_password, new_password):
 # again after the check, since login may just have rewritten it. A v1 record (left when login could not back up
 # users.json to upgrade it) has no wrapped key to re-wrap and is refused. users.json is backed up last, right before
 # the only write: the backup still opens with the current password, the way back from a mistyped new one, and no
-# backup means no change.
+# backup means no change. save_users() returns silently on a validation failure, so the record is read back: anything
+# but the whole new record (or an unreadable file) is reported, never a change that did not happen.
 def change_master_password(username, current_password, new_password):
     data_key = authenticate_user(username, current_password)
     users = load_users()
@@ -33,5 +34,8 @@ def change_master_password(username, current_password, new_password):
                                     "then change the password again")
     if backup_users() is None:
         raise PasswordChangeAborted("users.json could not be backed up; nothing was changed")
-    save_users({**users, username: with_pending_rewrapped(make_v2_record(data_key, new_password), users[username],
-                                                          current_password, new_password)})
+    record = with_pending_rewrapped(make_v2_record(data_key, new_password), users[username],
+                                    current_password, new_password)
+    save_users({**users, username: record})
+    if (load_users() or {}).get(username) != record:
+        raise PasswordChangeAborted("users.json did not take the new password; the current password still works")
