@@ -22,12 +22,16 @@ def with_pending_rewrapped(record, old_record, current_password, new_password):
 # login's ValueError. The key is the one login returns (in use, even right after it finished a rotation), and
 # make_v2_record gives it a fresh random salt and the current Argon2id costs, as at registration. users.json is read
 # again after the check, since login may just have rewritten it. A v1 record (left when login could not back up
-# users.json to upgrade it) has no wrapped key to re-wrap and is refused.
+# users.json to upgrade it) has no wrapped key to re-wrap and is refused. users.json is backed up last, right before
+# the only write: the backup still opens with the current password, the way back from a mistyped new one, and no
+# backup means no change.
 def change_master_password(username, current_password, new_password):
     data_key = authenticate_user(username, current_password)
     users = load_users()
     if users[username].get("version") != 2:
         raise PasswordChangeAborted(f"'{username}' still has a v1 user record; run `pm login` once to upgrade it, "
                                     "then change the password again")
+    if backup_users() is None:
+        raise PasswordChangeAborted("users.json could not be backed up; nothing was changed")
     save_users({**users, username: with_pending_rewrapped(make_v2_record(data_key, new_password), users[username],
                                                           current_password, new_password)})

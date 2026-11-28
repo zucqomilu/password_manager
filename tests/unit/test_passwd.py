@@ -37,6 +37,7 @@ def test_change_master_password_rewraps_the_data_key_with_a_fresh_salt_leaving_t
     with patch("password_manager.user.load_users", return_value=users), \
          patch("password_manager.passwd.load_users", return_value=users), \
          patch("password_manager.user.ARGON2_PARAMS", costs), \
+         patch("password_manager.passwd.backup_users", return_value="users_backup.json"), \
          patch("password_manager.passwd.save_users") as save_users, \
          patch("password_manager.storage.load_vault") as load_vault, \
          patch("password_manager.storage.save_vault") as save_vault:
@@ -70,6 +71,7 @@ def test_change_master_password_rewraps_a_pending_wrapped_key_too(make_v2_user):
          patch("password_manager.user.get_storage", return_value=Storage(load_vault=lambda: vault, save_vault=Mock(), backup_vault=Mock())), \
          patch("password_manager.passwd.load_users", return_value=users), \
          patch("password_manager.user.ARGON2_PARAMS", costs), \
+         patch("password_manager.passwd.backup_users", return_value="users_backup.json"), \
          patch("password_manager.passwd.save_users") as save_users:
         change_master_password("alice", "alice_wonderland", "new-made-up-password")
 
@@ -92,4 +94,20 @@ def test_change_master_password_refuses_a_v1_record(make_user):
             change_master_password("alice", "alice_wonderland", "new-made-up-password")
 
     backup_users.assert_not_called()
+    save_users.assert_not_called()
+
+
+# The users.json backup is the way back if the new password is mistyped twice the same way or forgotten: it still opens
+# with the current password. backup_users() returns None when it could not copy the file, and the change then stops
+# before writing anything, so the current password keeps working.
+@pytest.mark.unit
+def test_change_master_password_stops_and_writes_nothing_when_users_json_could_not_be_backed_up(make_v2_user):
+    users = make_v2_user()
+    with patch("password_manager.user.load_users", return_value=users), \
+         patch("password_manager.passwd.load_users", return_value=users), \
+         patch("password_manager.passwd.backup_users", return_value=None), \
+         patch("password_manager.passwd.save_users") as save_users:
+        with pytest.raises(PasswordChangeAborted, match="^users.json could not be backed up; nothing was changed$"):
+            change_master_password("alice", "alice_wonderland", "new-made-up-password")
+
     save_users.assert_not_called()
