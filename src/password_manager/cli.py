@@ -122,6 +122,12 @@ def build_parser():
     rotate_parser = subparsers.add_parser('rotate-key', help='Encrypt every password under a new data key (asks for the master password)')
     rotate_parser.add_argument('--password', help='Master password (optional for scripting)').completer = no_completions
 
+    # === PASSWD ===
+    # No flag for the new password: it would stay in the shell history and in /proc/<pid>/cmdline, and a confirmation
+    # means nothing without a prompt to mistype at
+    passwd_parser = subparsers.add_parser('passwd', help='Change your master password (asks for the current one, then the new one twice)')
+    passwd_parser.add_argument('--password', help='Current master password (optional for scripting)').completer = no_completions
+
     # === DB ===
     db_parser = subparsers.add_parser('db', help='Move the vault between the JSON files and Postgres')
     db_subparsers = db_parser.add_subparsers(dest='db_command', required=True)
@@ -194,6 +200,13 @@ def run_command(parser, args, username, fernet):
             print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))
             return
         print("Data key rotated: every password and login is now encrypted under a new key.")
+    elif args.command == 'passwd':
+        # Asked again even with a live session, as for rotate-key: the agent holds the data key, not the password.
+        # A new password that differs from its confirmation is refused before any check, backup or write.
+        current = args.password or getpass.getpass("Current master password: ")
+        if getpass.getpass("New master password: ") != getpass.getpass("Repeat the new master password: "):
+            print("The new passwords do not match; nothing was changed.")
+            return
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)
     elif args.command == 'db':

@@ -1,4 +1,5 @@
 import builtins
+import getpass
 import os
 
 import pytest
@@ -55,3 +56,24 @@ def test_login_works_with_the_new_password_and_fails_with_the_old_one_after_a_ch
     assert "Login successful. Welcome, alice!" in capsys.readouterr().out
     main(["get", "github", "--show"])
     assert "Password: test-only-pass-1" in capsys.readouterr().out
+
+
+# pm passwd as it is run by hand, logged in: the current password, then the new one twice, at prompts that never echo.
+# A confirmation that differs (a typo in either) would wrap the key under a password no one knows, so it ends with the
+# reason before anything is checked, backed up or written: users.json is byte for byte as it was, no backup appears,
+# and the current password still logs in.
+@pytest.mark.integration
+def test_main_passwd_refuses_a_mismatched_confirmation_and_changes_nothing(set_test_env, monkeypatch, capsys):
+    build_vault(monkeypatch)
+    users_file, names = open(os.path.join(set_test_env, "users.json"), "rb").read(), sorted(os.listdir(set_test_env))
+    answers = iter(["alice_wonderland", "new-made-up-password", "new-made-up-passwort"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: next(answers))
+    capsys.readouterr()
+
+    main(["passwd"])
+
+    assert capsys.readouterr().out == "The new passwords do not match; nothing was changed.\n"
+    assert open(os.path.join(set_test_env, "users.json"), "rb").read() == users_file
+    assert sorted(os.listdir(set_test_env)) == names
+    main(["login", "--username", "alice", "--password", "alice_wonderland"])
+    assert "Login successful. Welcome, alice!" in capsys.readouterr().out
