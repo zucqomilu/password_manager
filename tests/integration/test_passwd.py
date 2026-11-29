@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from password_manager import storage
+from password_manager import postgres_storage, storage
 from password_manager.cli import main
 from password_manager.passwd import PasswordChangeAborted, change_master_password
 from password_manager.user import authenticate_user
@@ -124,3 +124,34 @@ def test_main_passwd_reports_a_wrong_current_password_and_changes_nothing(set_te
     assert authenticate_user("alice", "alice_wonderland") == agent_key
     with pytest.raises(ValueError, match="^Incorrect password.$"):
         authenticate_user("alice", "new-made-up-password")
+
+
+# Every row of every pm table, to compare the database byte for byte before and after
+def read_database():
+    with postgres_storage.connect() as connection:
+        return {table: sorted(connection.execute(f"SELECT * FROM {table}").fetchall())
+                for table in ("users", "entries", "tags", "password_history", "schema_migrations")}
+
+
+# Under PM_STORAGE=postgres only the vault lives in the database, and it stays under the same data key, so pm passwd
+# writes users.json alone: every row, the users table that pm db import filled included, is as it was. The password
+# saved before the change still reads back from the database after a login with the new password.
+@pytest.mark.integration
+def test_main_passwd_under_postgres_leaves_the_database_untouched(set_test_env, postgres_database, monkeypatch, capsys):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    build_vault(monkeypatch)
+    main(["db", "import"])
+    monkeypatch.setenv("PM_STORAGE", "postgres")
+    database = read_database()
+    answers = iter(["alice_wonderland", "new-made-up-password", "new-made-up-password"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: next(answers))
+    capsys.readouterr()
+
+    main(["passwd"])
+
+    assert capsys.readouterr().out.endswith("Master password changed: log in with the new one from now on.\n")
+    assert read_database() == database
+    main(["logout"])
+    main(["login", "--username", "alice", "--password", "new-made-up-password"])
+    main(["get", "github", "--show"])
+    assert "Password: test-only-pass-1" in capsys.readouterr().out
