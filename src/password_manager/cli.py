@@ -210,7 +210,11 @@ def run_command(parser, args, username, fernet):
         if new != getpass.getpass("Repeat the new master password: "):
             print("The new passwords do not match; nothing was changed.")
             return
-        change_master_password(username, current, new)
+        try:
+            change_master_password(username, current, new)
+        except ValueError as e:
+            print(f"Password change failed: {e} Nothing was changed.")
+            return
         print("Master password changed: log in with the new one from now on.")
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)

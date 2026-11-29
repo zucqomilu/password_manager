@@ -99,3 +99,28 @@ def test_main_passwd_keeps_the_active_session_working(set_test_env, fake_agent, 
     assert bytes(fake_agent["state"].key) == agent_key
     main(["get", "github", "--show"])
     assert "Password: test-only-pass-1" in capsys.readouterr().out
+
+
+# A mistyped current password at the pm passwd prompt ends with the same words login uses, not a traceback: users.json
+# and the directory stay as they were (no backup either), the agent keeps its key, pm get still works, and the current
+# password still logs in while the new one does not
+@pytest.mark.integration
+def test_main_passwd_reports_a_wrong_current_password_and_changes_nothing(set_test_env, fake_agent, monkeypatch, capsys):
+    build_vault(monkeypatch)
+    users_file, names = open(os.path.join(set_test_env, "users.json"), "rb").read(), sorted(os.listdir(set_test_env))
+    agent_key = bytes(fake_agent["state"].key)
+    answers = iter(["new-made-up-password", "new-made-up-password"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: next(answers))
+    capsys.readouterr()
+
+    main(["passwd", "--password", "alice_wonderlanD"])
+
+    assert capsys.readouterr().out == "Password change failed: Incorrect password. Nothing was changed.\n"
+    assert open(os.path.join(set_test_env, "users.json"), "rb").read() == users_file
+    assert sorted(os.listdir(set_test_env)) == names
+    assert bytes(fake_agent["state"].key) == agent_key
+    main(["get", "github", "--show"])
+    assert "Password: test-only-pass-1" in capsys.readouterr().out
+    assert authenticate_user("alice", "alice_wonderland") == agent_key
+    with pytest.raises(ValueError, match="^Incorrect password.$"):
+        authenticate_user("alice", "new-made-up-password")
