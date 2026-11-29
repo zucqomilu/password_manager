@@ -9,6 +9,7 @@ from .core import save_password, get_password, list_labels, generate_password, r
 from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
+from .passwd import change_master_password
 from .storage import get_storage, load_users, load_vault
 
 # Tab-completion for label arguments: label names are plain text in vault.json,
@@ -203,10 +204,14 @@ def run_command(parser, args, username, fernet):
     elif args.command == 'passwd':
         # Asked again even with a live session, as for rotate-key: the agent holds the data key, not the password.
         # A new password that differs from its confirmation is refused before any check, backup or write.
+        # The data key stays the same, so the session is left as it is: the agent's key is still the right one.
         current = args.password or getpass.getpass("Current master password: ")
-        if getpass.getpass("New master password: ") != getpass.getpass("Repeat the new master password: "):
+        new = getpass.getpass("New master password: ")
+        if new != getpass.getpass("Repeat the new master password: "):
             print("The new passwords do not match; nothing was changed.")
             return
+        change_master_password(username, current, new)
+        print("Master password changed: log in with the new one from now on.")
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)
     elif args.command == 'db':

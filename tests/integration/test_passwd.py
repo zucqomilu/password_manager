@@ -77,3 +77,25 @@ def test_main_passwd_refuses_a_mismatched_confirmation_and_changes_nothing(set_t
     assert sorted(os.listdir(set_test_env)) == names
     main(["login", "--username", "alice", "--password", "alice_wonderland"])
     assert "Login successful. Welcome, alice!" in capsys.readouterr().out
+
+
+# The data key does not change, so the agent's copy stays the right one: after pm passwd, pm get still works with no
+# new login and the agent holds the same key. The output names the users.json backup (which still opens with the old
+# password) and the change, and never either password.
+@pytest.mark.integration
+def test_main_passwd_keeps_the_active_session_working(set_test_env, fake_agent, monkeypatch, capsys):
+    build_vault(monkeypatch)
+    agent_key = bytes(fake_agent["state"].key)
+    answers = iter(["alice_wonderland", "new-made-up-password", "new-made-up-password"])
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: next(answers))
+    capsys.readouterr()
+
+    main(["passwd"])
+
+    output = capsys.readouterr().out
+    assert [line.split(": ")[0] for line in output.splitlines()] == ["Created backup", "Master password changed"]
+    assert output.endswith("Master password changed: log in with the new one from now on.\n")
+    assert "alice_wonderland" not in output and "new-made-up-password" not in output
+    assert bytes(fake_agent["state"].key) == agent_key
+    main(["get", "github", "--show"])
+    assert "Password: test-only-pass-1" in capsys.readouterr().out
