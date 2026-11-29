@@ -9,7 +9,7 @@ from .core import save_password, get_password, list_labels, generate_password, r
 from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
-from .passwd import change_master_password
+from .passwd import PasswordChangeAborted, change_master_password
 from .storage import get_storage, load_users, load_vault
 
 # Tab-completion for label arguments: label names are plain text in vault.json,
@@ -214,6 +214,9 @@ def run_command(parser, args, username, fernet):
             change_master_password(username, current, new)
         except ValueError as e:
             print(f"Password change failed: {e} Nothing was changed.")
+            return
+        except PasswordChangeAborted as e:
+            print(f"Password change aborted: {e}")
             return
         print("Master password changed: log in with the new one from now on.")
     elif args.command == 'db' and args.db_command == 'import':
