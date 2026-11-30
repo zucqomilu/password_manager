@@ -12,14 +12,19 @@ from .constants import KEYRING_ACCOUNT, KEYRING_SERVICE, MAX_SOCKET_PATH, get_so
 from .logger import logger
 
 
-# True once a running agent has taken the key. Socket errors (a taken path, a permission problem, a timeout)
-# count as not reached; they are not shown, since only save_session()'s fixed message is.
-# The key reaches the agent only over its 0600, peer-checked socket: never argv, the environment or the log.
+# True once a running agent has taken the key. A socket directory the agent could not make private (chmod raises
+# PermissionError naming it, e.g. when someone else owns it) is reported with the fix, naming only that directory;
+# other socket errors (a taken path, a timeout) count as not reached, and are not shown, since only save_session()'s
+# fixed message is. The key reaches the agent only over its 0600, peer-checked socket: never argv, the environment or
+# the log.
 def unlock_agent(username: str, key: bytes) -> bool:
     try:
         agent.start_agent(get_socket_path())
         return agent.send_request(get_socket_path(), {"cmd": "UNLOCK", "username": username, "key": key.decode()}) is not None
-    except OSError:
+    except OSError as error:
+        if isinstance(error, PermissionError) and error.filename == os.path.dirname(get_socket_path()):
+            raise ValueError(f"the session agent's directory {error.filename} could not be made private; "
+                             "set PM_AGENT_SOCKET to a path inside a directory you own") from None
         return False
 
 

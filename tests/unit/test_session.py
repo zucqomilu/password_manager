@@ -237,6 +237,23 @@ def test_save_session_fails_with_a_clear_reason_when_the_socket_path_exceeds_the
     assert fake_agent["calls"] == []
 
 
+# The agent forces its socket's directory to 0700 before it binds, and chmod raises PermissionError (naming that
+# directory) when someone else owns it: /tmp itself, say, when PM_AGENT_SOCKET points straight into it. The agent
+# refuses to listen there on purpose, and login says why and what to change instead of "could not start the session
+# agent". The key is never sent. The message names only the directory, which is no secret.
+@pytest.mark.unit
+def test_save_session_says_the_socket_directory_could_not_be_made_private(set_test_env, fake_agent, monkeypatch):
+    monkeypatch.setenv("PM_AGENT_SOCKET", "/tmp/agent.sock")
+    monkeypatch.setattr("password_manager.agent.start_agent",
+                        raise_error(PermissionError(1, "Operation not permitted", "/tmp")))
+
+    with pytest.raises(ValueError, match=r"^the session agent's directory /tmp could not be made private; "
+                                         r"set PM_AGENT_SOCKET to a path inside a directory you own$"):
+        save_session("testuser", Fernet.generate_key())
+
+    assert fake_agent["calls"] == []
+
+
 # The real socket call raises OSError("AF_UNIX path too long") and logout ends in a traceback. No agent can listen at
 # such a path, so there is nothing to lock: the reason is reported, as for login, and no request is sent.
 @pytest.mark.unit
