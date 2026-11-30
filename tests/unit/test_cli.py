@@ -4,6 +4,7 @@ import re
 import sys
 from unittest.mock import ANY, Mock, call, patch
 from password_manager import cli
+from password_manager.passwd import PasswordChangeAborted
 from password_manager.session import SessionLocked
 
 
@@ -252,7 +253,7 @@ def test_delete_command_calls_delete_label_for_given_label():
 @pytest.mark.unit
 def test_build_parser_returns_parser_with_every_subcommand():
     assert re.search(r"\{(.+?)\}", cli.build_parser().format_help()).group(1).split(",") == [
-        "register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "db", "completion",
+        "register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "passwd", "db", "completion",
     ]
 
 
@@ -336,3 +337,15 @@ def test_main_db_export_refuses_an_unreadable_users_json(capsys):
         run_cli_with_args(['prog', 'db', 'export', 'some-dir'])
     mock_export_json.assert_not_called()
     assert capsys.readouterr().out == "Export failed: users.json could not be read (see vault.log); nothing was exported\n"
+
+
+# change_master_password()'s refusals are messages, not tracebacks: the reason it stopped is printed as it is, since
+# each one already says whether anything changed. Nothing else is printed after it, and never a password.
+@pytest.mark.unit
+def test_main_passwd_prints_why_the_change_was_aborted(capsys):
+    with patch('password_manager.cli.load_session', return_value=('testuser', b'fernet')), \
+         patch('getpass.getpass', return_value='new-made-up-password'), \
+         patch('password_manager.cli.change_master_password',
+               side_effect=PasswordChangeAborted("users.json could not be backed up; nothing was changed")):
+        run_cli_with_args(['prog', 'passwd', '--password', 'alice_wonderland'])
+    assert capsys.readouterr().out == "Password change aborted: users.json could not be backed up; nothing was changed\n"

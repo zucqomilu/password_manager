@@ -20,6 +20,7 @@ The project is currently intended for **learning and personal use**, with the lo
 * Atomic saves: a crash or full disk never leaves a half-written vault or users file
 * `pm verify` checks that every stored password and login still decrypts
 * `pm rotate-key` re-encrypts the whole vault under a new data key, with backups first and safe to interrupt
+* `pm passwd` changes the master password without re-encrypting the vault, with a `users.json` backup first
 * Shell tab-completion for commands, options, labels and tags (via `argcomplete`), without decrypting anything
 * Sessions held by a per-user agent process: the data key stays in memory, never on disk or in the keyring
 * Best-effort memory hardening: no core dumps, no memory reads by other processes, the agent's key kept out of swap and zeroed when the session ends
@@ -80,6 +81,10 @@ The first successful login of a v1 account upgrades it to v2:
 3. The existing Fernet key is wrapped under a new Argon2id key and the record is replaced.
 
 The vault itself is not touched: the same Fernet key keeps decrypting every entry. If the backup or the save fails (for example on a full disk), login still succeeds on v1 and the upgrade is retried at the next login. A wrong password never changes `users.json`.
+
+### Changing the master password
+
+`pm passwd` re-wraps the **same** data key under the new master password, with a fresh random salt and the current Argon2id parameters, as at registration. The vault is never read or written: every entry stays encrypted under the same data key, so nothing can be lost by re-encrypting, and the session agent keeps the key it holds. A pending key from an unfinished `pm rotate-key` is re-wrapped too. See [Change the master password](#change-the-master-password).
 
 ## Vault Encryption
 
@@ -197,13 +202,15 @@ The master password itself is not stored.
 
 ### `users_backup_*.json`
 
-Before a v1 account is upgraded, and before a `pm rotate-key` writes anything, `users.json` is copied next to itself (with `0600` permissions):
+Before a v1 account is upgraded, and before a `pm rotate-key` or `pm passwd` writes anything, `users.json` is copied next to itself (with `0600` permissions):
 
 ```text
 users_backup_YYYYMMDD_HHMMSS_ffffff.json
 ```
 
 Older versions of `pm` cannot read v2 records. To roll back to an older version, copy this backup over `users.json`; the vault does not need to be restored. The backup contains the v1 password verifier, so delete it once you have confirmed that the upgraded account works (for example with `pm verify`).
+
+**A backup made by `pm passwd` still opens with the old master password.** That is your way back if you mistype or forget the new one. If you changed the password because the old one may have leaked, delete these backups (and any older ones) once the new password works: anyone who has the old password and a backup can unwrap your data key.
 
 ### `vault.json`
 
@@ -262,7 +269,7 @@ With `PM_STORAGE=postgres` (exactly that value), the vault is read from and save
 
 `vault.json` is never written while `PM_STORAGE=postgres` is set. It keeps the vault as of `pm db import`, so changes made under PostgreSQL since then are only in the database until you run `pm db export`.
 
-**After a `pm rotate-key` under PostgreSQL, `vault.json` can no longer be read with your current login.** The rotation re-encrypts the database's vault and updates `users.json`, but the frozen `vault.json` stays under the old key. Simply unsetting `PM_STORAGE` then gives `Incorrect master password or data corrupted.` for every entry. To get back to the JSON files, run `pm db export` (the export holds the new key and the vault encrypted under it), or restore the `users_backup_*.json` from before the rotation together with that old `vault.json`. The database's own `users` table also keeps the record from `pm db import`; it is not used for logging in.
+**After a `pm rotate-key` under PostgreSQL, `vault.json` can no longer be read with your current login.** The rotation re-encrypts the database's vault and updates `users.json`, but the frozen `vault.json` stays under the old key. Simply unsetting `PM_STORAGE` then gives `Incorrect master password or data corrupted.` for every entry. To get back to the JSON files, run `pm db export` (the export holds the new key and the vault encrypted under it), or restore the `users_backup_*.json` from before the rotation together with that old `vault.json`. The database's own `users` table also keeps the record from `pm db import`; it is not used for logging in, and `pm passwd` does not change it, so it still opens with the master password you had at import time.
 
 ## Requirements
 
@@ -376,6 +383,7 @@ delete
 list
 verify
 rotate-key
+passwd
 db
 completion
 ```
@@ -737,6 +745,35 @@ Fix or delete the named entries (`pm verify` lists them too), then rotate again.
 
 **Older backups and exports keep the old key.** A `vault_backup_*.json` or `pm db export` made before the rotation can only be read with the `users_backup_*.json` from the same time, not with the current `users.json`. Keep them together, or delete them once you no longer need them.
 
+### Change the master password
+
+```bash
+pm passwd
+```
+
+You need a logged-in session. You are asked for your current master password, then for the new one twice; nothing you type is echoed. There is no option for the new password, so it never ends up in your shell history. On success:
+
+```text
+Created backup: /home/alice/.local/share/password_manager/users_backup_20261129_101500_123456.json
+Master password changed: log in with the new one from now on.
+```
+
+Only your record in `users.json` changes. The vault is not re-encrypted, so the session continues and other users are not touched. It works the same with `PM_STORAGE=postgres`: the database is not written at all.
+
+**When it refuses** (nothing is changed, and the current password keeps working):
+
+```text
+The new passwords do not match; nothing was changed.
+```
+
+```text
+Password change failed: Incorrect password. Nothing was changed.
+```
+
+A change that stops because `users.json` could not be read or backed up, or because the save did not take effect, prints `Password change aborted:` and the reason. A v1 account is asked to run `pm login` once first.
+
+**The old master password still opens old copies.** The `users_backup_*.json` files (including the one just made) and the PostgreSQL `users` table from `pm db import` still hold your data key wrapped under the old password. If the old password may have leaked, delete those backups once the new password works; the data key itself stays the same, so for a full reset also run `pm rotate-key` afterwards.
+
 ### Move the vault to PostgreSQL and back
 
 Both commands need a logged-in session.
@@ -907,7 +944,7 @@ No test can touch the real operating-system keyring, the real session agent or y
 
 The PostgreSQL tests need `initdb` and `pg_ctl` on the `PATH` (the `postgresql` package), but no running server: the test run starts its own throwaway cluster in a temporary directory, with only a local socket and no TCP port, gives each test an empty database, and removes it all at the end. A `PM_STORAGE` set in your shell is ignored during tests, and `PM_DATABASE_URL` points at a directory with no server in it, so no test can reach your real database.
 
-The current test suite contains **505 tests**.
+The current test suite contains **519 tests**.
 
 Coverage can be generated with:
 
@@ -918,8 +955,8 @@ pytest --cov --cov-report=term-missing
 The current implementation achieves:
 
 ```text
-1115 statements
-1115 statements covered
+1153 statements
+1153 statements covered
 100% coverage
 ```
 

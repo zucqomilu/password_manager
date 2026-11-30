@@ -9,6 +9,7 @@ from .core import save_password, get_password, list_labels, generate_password, r
 from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
+from .passwd import PasswordChangeAborted, change_master_password
 from .storage import get_storage, load_users, load_vault
 
 # Tab-completion for label arguments: label names are plain text in vault.json,
@@ -122,6 +123,12 @@ def build_parser():
     rotate_parser = subparsers.add_parser('rotate-key', help='Encrypt every password under a new data key (asks for the master password)')
     rotate_parser.add_argument('--password', help='Master password (optional for scripting)').completer = no_completions
 
+    # === PASSWD ===
+    # No flag for the new password: it would stay in the shell history and in /proc/<pid>/cmdline, and a confirmation
+    # means nothing without a prompt to mistype at
+    passwd_parser = subparsers.add_parser('passwd', help='Change your master password (asks for the current one, then the new one twice)')
+    passwd_parser.add_argument('--password', help='Current master password (optional for scripting)').completer = no_completions
+
     # === DB ===
     db_parser = subparsers.add_parser('db', help='Move the vault between the JSON files and Postgres')
     db_subparsers = db_parser.add_subparsers(dest='db_command', required=True)
@@ -194,6 +201,24 @@ def run_command(parser, args, username, fernet):
             print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))
             return
         print("Data key rotated: every password and login is now encrypted under a new key.")
+    elif args.command == 'passwd':
+        # Asked again even with a live session, as for rotate-key: the agent holds the data key, not the password.
+        # A new password that differs from its confirmation is refused before any check, backup or write.
+        # The data key stays the same, so the session is left as it is: the agent's key is still the right one.
+        current = args.password or getpass.getpass("Current master password: ")
+        new = getpass.getpass("New master password: ")
+        if new != getpass.getpass("Repeat the new master password: "):
+            print("The new passwords do not match; nothing was changed.")
+            return
+        try:
+            change_master_password(username, current, new)
+        except ValueError as e:
+            print(f"Password change failed: {e} Nothing was changed.")
+            return
+        except PasswordChangeAborted as e:
+            print(f"Password change aborted: {e}")
+            return
+        print("Master password changed: log in with the new one from now on.")
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)
     elif args.command == 'db':
