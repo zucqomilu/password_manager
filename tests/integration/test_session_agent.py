@@ -135,3 +135,28 @@ def test_login_with_a_too_long_pm_agent_socket_prints_the_reason_and_starts_no_a
         capsys.readouterr().out,
     )
     assert not long_socket_path.parent.exists()
+
+
+# Real main(), real socket code: PM_AGENT_SOCKET straight in /tmp, which is root's. create_listener()'s chmod of the
+# socket's dir to 0700 is refused, the agent never listens there, and login says which dir and what to set. Nothing
+# changes: /tmp keeps its mode, no socket appears, users.json is as it was, and no agent answers at that path.
+# Run as root the chmod would succeed and make /tmp private, so the test refuses to run as root.
+@pytest.mark.integration
+def test_login_with_pm_agent_socket_directly_in_tmp_names_the_directory_and_changes_nothing(real_agent_socket, monkeypatch, capsys, tmp_path):
+    assert os.geteuid() != 0, "as root this test would chmod /tmp to 0700"
+    socket_path = f"/tmp/pm-test-{tmp_path.name}.sock"
+    main(["register", "--username", "alice", "--password", "correct horse battery"])
+    users_file, tmp_mode = (tmp_path / "users.json").read_bytes(), os.stat("/tmp").st_mode
+    monkeypatch.setenv("PM_AGENT_SOCKET", socket_path)
+    capsys.readouterr()
+
+    main(["login", "--username", "alice", "--password", "correct horse battery"])
+
+    assert capsys.readouterr().out == (
+        "Login failed: the session agent's directory /tmp could not be made private; "
+        "set PM_AGENT_SOCKET to a path inside a directory you own\n"
+    )
+    assert os.stat("/tmp").st_mode == tmp_mode
+    assert not os.path.exists(socket_path)
+    assert (tmp_path / "users.json").read_bytes() == users_file
+    assert send_request(socket_path, {"cmd": "STATUS"}) is None
