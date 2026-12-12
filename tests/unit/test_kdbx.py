@@ -25,3 +25,17 @@ def test_kdbx_entries_maps_each_label_to_a_title_its_login_to_the_username_and_i
         KdbxEntry(title="github", username="alice@example.com", password="test-only-pass-1"),
         KdbxEntry(title="bank", username="", password="test-only-pass-2"),
     ]
+
+
+# Tags are plain text in the vault and KeePass has tags of its own, so they carry over in their order: KeePassium
+# and Strongbox can then filter by them as pm list --tag does. A label without tags gets none.
+@pytest.mark.unit
+def test_kdbx_entries_keeps_each_labels_tags_as_keepass_tags():
+    fernet = Fernet(Fernet.generate_key())
+    entries = encrypted(fernet, {"github": {"password": "test-only-pass-1", "tags": ["work", "code"]},
+                                 "bank": {"password": "test-only-pass-2"}})
+
+    assert [(entry.title, entry.tags) for entry in kdbx_entries(entries, fernet)] == [
+        ("github", ("work", "code")),
+        ("bank", ()),
+    ]
