@@ -1,0 +1,27 @@
+import pytest
+from cryptography.fernet import Fernet
+
+from password_manager.kdbx import KdbxEntry, kdbx_entries
+
+
+# One user's entries as the vault holds them: password and login Fernet-encrypted per field, tags in plain text.
+# The values are made up, never real passwords.
+def encrypted(fernet, entries):
+    return {label: {field: fernet.encrypt(value.encode()).decode() if field in ("password", "login") else value
+                    for field, value in entry.items()}
+            for label, entry in entries.items()}
+
+
+# Each label becomes a KeePass entry: the label as its title, the login as its username (empty when there is none,
+# as KeePass has no "no username") and the password, decrypted only in memory. Pure: the caller decides whether to
+# write anything, so a failure leaves no file behind.
+@pytest.mark.unit
+def test_kdbx_entries_maps_each_label_to_a_title_its_login_to_the_username_and_its_password_decrypted():
+    fernet = Fernet(Fernet.generate_key())
+    entries = encrypted(fernet, {"github": {"password": "test-only-pass-1", "login": "alice@example.com"},
+                                 "bank": {"password": "test-only-pass-2"}})
+
+    assert kdbx_entries(entries, fernet) == [
+        KdbxEntry(title="github", username="alice@example.com", password="test-only-pass-1"),
+        KdbxEntry(title="bank", username="", password="test-only-pass-2"),
+    ]
