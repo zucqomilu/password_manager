@@ -39,3 +39,16 @@ def test_kdbx_entries_keeps_each_labels_tags_as_keepass_tags():
         ("github", ("work", "code")),
         ("bank", ()),
     ]
+
+
+# An overwritten password is kept as <label>__vN, a copy for pm alone to restore from. On the phone it would show up
+# as a second entry beside the label, and an old password autofilled from it would fail to log in, so only the current
+# passwords are exported. A label that merely ends in a look-alike (no digits after __v) is still an entry.
+@pytest.mark.unit
+def test_kdbx_entries_leaves_out_vn_versions():
+    fernet = Fernet(Fernet.generate_key())
+    entries = encrypted(fernet, {"github": {"password": "test-only-pass-2"},
+                                 "github__v1": {"password": "test-only-pass-1"},
+                                 "notes__vx": {"password": "test-only-pass-3"}})
+
+    assert [entry.title for entry in kdbx_entries(entries, fernet)] == ["github", "notes__vx"]
