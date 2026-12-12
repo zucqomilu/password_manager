@@ -1,5 +1,5 @@
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from password_manager.kdbx import KdbxEntry, kdbx_entries
 
@@ -52,3 +52,18 @@ def test_kdbx_entries_leaves_out_vn_versions():
                                  "notes__vx": {"password": "test-only-pass-3"}})
 
     assert [entry.title for entry in kdbx_entries(entries, fernet)] == ["github", "notes__vx"]
+
+
+# An entry the session's key cannot decrypt (here gitlab's login, under a stray key) would otherwise be left out or
+# exported wrong without a word, and the phone copy would silently lack it. kdbx_entries() raises instead, and returns
+# nothing at all, so the caller writes no file; pm verify names the broken entries.
+@pytest.mark.unit
+def test_kdbx_entries_raises_invalid_token_when_an_entry_does_not_decrypt():
+    fernet = Fernet(Fernet.generate_key())
+    stray = Fernet(Fernet.generate_key())
+    entries = {**encrypted(fernet, {"github": {"password": "test-only-pass-1"}}),
+               "gitlab": {**encrypted(fernet, {"gitlab": {"password": "test-only-pass-2"}})["gitlab"],
+                          "login": stray.encrypt(b"alice@example.com").decode()}}
+
+    with pytest.raises(InvalidToken):
+        kdbx_entries(entries, fernet)
