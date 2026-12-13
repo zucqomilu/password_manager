@@ -3,7 +3,7 @@ import os
 import stat
 
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from pykeepass import PyKeePass
 from pykeepass.exceptions import CredentialsError
 
@@ -68,3 +68,21 @@ def test_export_kdbx_replaces_an_existing_file_atomically_and_leaves_it_0600(set
     assert old_link.read_bytes() == b"the previous export"
     assert sorted(entry.title for entry in PyKeePass(str(path), password="made-up-export-pass").entries) == ["bank", "github"]
     assert sorted(child.name for child in tmp_path.iterdir()) == ["alice.kdbx", "old-link"]
+
+
+# An entry that does not decrypt with the session's key (a vault left half-rotated, say) stops the export before
+# anything is written: a previous export at path stays exactly as it was and no temp file is left, so the phone never
+# gets a copy that silently lacks a password. The stray token is made under a throwaway key.
+@pytest.mark.integration
+def test_export_kdbx_writes_nothing_when_an_entry_does_not_decrypt(set_test_env, monkeypatch, tmp_path):
+    build_vault(monkeypatch)
+    path = tmp_path / "alice.kdbx"
+    path.write_bytes(b"the previous export")
+    entries = storage.load_vault()["alice"]
+    broken = {**entries, "bank": {"password": Fernet(Fernet.generate_key()).encrypt(b"test-only-pass-4").decode()}}
+
+    with pytest.raises(InvalidToken):
+        export_kdbx(str(path), broken, Fernet(authenticate_user("alice", "alice_wonderland")), "made-up-export-pass")
+
+    assert path.read_bytes() == b"the previous export"
+    assert [child.name for child in tmp_path.iterdir()] == ["alice.kdbx"]
