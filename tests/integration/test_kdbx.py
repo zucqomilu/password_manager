@@ -218,3 +218,19 @@ def test_main_export_kdbx_under_postgres_exports_the_databases_vault(set_test_en
         ("github", "alice@example.com", "test-only-pass-6", ["work", "code"]),
         ("gitlab", None, "test-only-pass-7", []),
     ]
+
+
+# KeePass accepts an empty password, and pressing Enter at both prompts would pass the comparison: the file would hold
+# every password, readable by anyone who gets a copy. Refused at the first prompt, before the repeat.
+@pytest.mark.integration
+def test_main_export_kdbx_refuses_an_empty_export_password(set_test_env, monkeypatch, tmp_path, capsys):
+    build_vault(monkeypatch)
+    path, prompts = tmp_path / "alice.kdbx", []
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: prompts.append(prompt) or "")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert capsys.readouterr().out == "The export password cannot be empty; nothing was exported.\n"
+    assert prompts == ["Export password (not your master password): "]
+    assert list(tmp_path.iterdir()) == []

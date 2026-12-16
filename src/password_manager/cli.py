@@ -240,6 +240,10 @@ def run_command(parser, args, username, fernet):
         # Asked twice and compared before anything is decrypted or written: a file locked by a mistyped password
         # could never be opened
         export_password = getpass.getpass("Export password (not your master password): ")
+        # KeePass would accept it, and the file would then be readable by anyone who gets a copy
+        if not export_password:
+            print("The export password cannot be empty; nothing was exported.")
+            return
         if export_password != getpass.getpass("Repeat the export password: "):
             print("The export passwords do not match; nothing was exported.")
             return
