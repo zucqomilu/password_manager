@@ -10,6 +10,7 @@ from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
 from .passwd import PasswordChangeAborted, change_master_password
+from .kdbx import export_kdbx
 from .storage import get_storage, load_users, load_vault
 
 # Tab-completion for label arguments: label names are plain text in vault.json,
@@ -232,6 +233,9 @@ def run_command(parser, args, username, fernet):
         if export_password != getpass.getpass("Repeat the export password: "):
             print("The export passwords do not match; nothing was exported.")
             return
+        # Only the logged-in user's entries are passed on, so no other user's labels can reach the file
+        export_kdbx(args.path, get_storage().load_vault().get(username, {}), fernet, export_password)
+        print(f"Exported your entries to {args.path}: open it with the export password.")
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)
     elif args.command == 'db':

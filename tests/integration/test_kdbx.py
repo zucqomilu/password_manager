@@ -105,3 +105,27 @@ def test_main_export_kdbx_asks_for_the_export_password_twice_and_refuses_a_misma
     assert prompts == ["Export password (not your master password): ", "Repeat the export password: "]
     assert capsys.readouterr().out == "The export passwords do not match; nothing was exported.\n"
     assert list(tmp_path.iterdir()) == []
+
+
+# The whole command through the real files and the test agent: the vault holds two users, and only the entries of
+# the one logged in go into the file. Bob's are under his own key, so trying them too would fail the export; leaving
+# them out by name also keeps his labels, which are plain text, out of alice's file. The output names the file and no
+# password.
+@pytest.mark.integration
+def test_main_export_kdbx_exports_the_logged_in_users_entries_only(set_test_env, monkeypatch, tmp_path, capsys):
+    build_vault(monkeypatch)
+    main(["register", "--username", "bob", "--password", "bobs-made-up-password"])
+    main(["login", "--username", "bob", "--password", "bobs-made-up-password"])
+    main(["set", "gitlab", "--password", "test-only-pass-5"])
+    main(["login", "--username", "alice", "--password", "alice_wonderland"])
+    path = tmp_path / "alice.kdbx"
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "made-up-export-pass")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert capsys.readouterr().out == f"Exported your entries to {path}: open it with the export password.\n"
+    assert sorted((entry.title, entry.password) for entry in PyKeePass(str(path), password="made-up-export-pass").entries) == [
+        ("bank", "test-only-pass-3"),
+        ("github", "test-only-pass-2"),
+    ]
