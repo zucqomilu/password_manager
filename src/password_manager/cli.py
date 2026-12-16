@@ -129,6 +129,12 @@ def build_parser():
     passwd_parser = subparsers.add_parser('passwd', help='Change your master password (asks for the current one, then the new one twice)')
     passwd_parser.add_argument('--password', help='Current master password (optional for scripting)').completer = no_completions
 
+    # === EXPORT KDBX ===
+    # No flag for the export password, as for passwd's new one: it would stay in the shell history and in
+    # /proc/<pid>/cmdline
+    export_kdbx_parser = subparsers.add_parser('export-kdbx', help='Write your entries to a KeePass file locked by a separate export password')
+    export_kdbx_parser.add_argument('path', help='The .kdbx file to write (replaced if it exists)')
+
     # === DB ===
     db_parser = subparsers.add_parser('db', help='Move the vault between the JSON files and Postgres')
     db_subparsers = db_parser.add_subparsers(dest='db_command', required=True)
@@ -219,6 +225,13 @@ def run_command(parser, args, username, fernet):
             print(f"Password change aborted: {e}")
             return
         print("Master password changed: log in with the new one from now on.")
+    elif args.command == 'export-kdbx':
+        # Asked twice and compared before anything is decrypted or written: a file locked by a mistyped password
+        # could never be opened
+        export_password = getpass.getpass("Export password (not your master password): ")
+        if export_password != getpass.getpass("Repeat the export password: "):
+            print("The export passwords do not match; nothing was exported.")
+            return
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)
     elif args.command == 'db':

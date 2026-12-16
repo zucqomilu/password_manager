@@ -1,4 +1,5 @@
 import builtins
+import getpass
 import os
 import stat
 
@@ -86,3 +87,21 @@ def test_export_kdbx_writes_nothing_when_an_entry_does_not_decrypt(set_test_env,
 
     assert path.read_bytes() == b"the previous export"
     assert [child.name for child in tmp_path.iterdir()] == ["alice.kdbx"]
+
+
+# There is no flag for the export password (it would stay in the shell history and in /proc/<pid>/cmdline): it is asked
+# twice, and a mistyped one is refused before anything is decrypted or written, since a file locked by a password
+# nobody knows is lost on the phone. The first prompt says it is not the master password.
+@pytest.mark.integration
+def test_main_export_kdbx_asks_for_the_export_password_twice_and_refuses_a_mismatch(set_test_env, monkeypatch, tmp_path, capsys):
+    build_vault(monkeypatch)
+    path, answers = tmp_path / "alice.kdbx", iter(["made-up-export-pass", "made-up-export-typo"])
+    prompts = []
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: prompts.append(prompt) or next(answers))
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert prompts == ["Export password (not your master password): ", "Repeat the export password: "]
+    assert capsys.readouterr().out == "The export passwords do not match; nothing was exported.\n"
+    assert list(tmp_path.iterdir()) == []
