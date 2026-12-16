@@ -349,3 +349,21 @@ def test_main_passwd_prints_why_the_change_was_aborted(capsys):
                side_effect=PasswordChangeAborted("users.json could not be backed up; nothing was changed")):
         run_cli_with_args(['prog', 'passwd', '--password', 'alice_wonderland'])
     assert capsys.readouterr().out == "Password change aborted: users.json could not be backed up; nothing was changed\n"
+
+
+# pykeepass is an optional extra, so a plain install of pm has every command but cannot export. It says so, with the
+# command that adds it, before loading the vault or asking for a password, instead of an ImportError traceback after
+# both prompts. The command adds pykeepass itself: "password_manager[kdbx]" would be looked up on PyPI, not here.
+# None in sys.modules is how Python marks a module that cannot be imported.
+@pytest.mark.unit
+def test_main_export_kdbx_says_to_install_the_kdbx_extra_when_pykeepass_is_missing(capsys):
+    with patch('password_manager.cli.load_session', return_value=('testuser', b'fernet')), \
+         patch.dict(sys.modules, {"pykeepass": None}), \
+         patch('getpass.getpass') as getpass, \
+         patch('password_manager.cli.get_storage') as get_storage:
+        run_cli_with_args(['prog', 'export-kdbx', 'alice.kdbx'])
+    assert capsys.readouterr().out == ("pm export-kdbx needs pykeepass, which is not installed; nothing was exported.\n"
+                                       "Install pm with its kdbx extra, or under pipx run: "
+                                       "pipx inject password_manager pykeepass==4.2.0\n")
+    getpass.assert_not_called()
+    get_storage.assert_not_called()

@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import importlib.util
 import argcomplete
 from cryptography.fernet import InvalidToken
 from .logger import logger
@@ -227,6 +228,12 @@ def run_command(parser, args, username, fernet):
             return
         print("Master password changed: log in with the new one from now on.")
     elif args.command == 'export-kdbx':
+        # Checked without importing it, before the vault is loaded or a password is asked for
+        if importlib.util.find_spec("pykeepass") is None:
+            print("pm export-kdbx needs pykeepass, which is not installed; nothing was exported.\n"
+                  "Install pm with its kdbx extra, or under pipx run: "
+                  "pipx inject password_manager pykeepass==4.2.0")
+            return
         # Loaded before the prompts, so an unreadable vault or an unreachable database is reported first
         vault = get_storage().load_vault()
         if vault is None:
