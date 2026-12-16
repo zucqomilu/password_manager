@@ -192,3 +192,29 @@ def test_main_export_kdbx_refuses_to_export_when_there_are_no_entries(set_test_e
     assert capsys.readouterr().out == "You have no entries to export. Nothing was exported.\n"
     assert prompts == []
     assert path.read_bytes() == b"the previous export"
+
+
+# Under PM_STORAGE=postgres vault.json is frozen at the import, so an export read from it would look right and quietly
+# miss everything saved since. After the import github gets a new password and gitlab is added, in the database only:
+# the file holds both, with github's login and tags in order, and the kept versions are left out as on the JSON files.
+@pytest.mark.integration
+def test_main_export_kdbx_under_postgres_exports_the_databases_vault(set_test_env, postgres_database, monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    build_vault(monkeypatch)
+    main(["db", "import"])
+    monkeypatch.setenv("PM_STORAGE", "postgres")
+    main(["set", "github", "--password", "test-only-pass-6"])
+    main(["set", "gitlab", "--password", "test-only-pass-7"])
+    path = tmp_path / "alice.kdbx"
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "made-up-export-pass")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert capsys.readouterr().out == f"Exported your entries to {path}: open it with the export password.\n"
+    assert sorted((entry.title, entry.username, entry.password, entry.tags)
+                  for entry in PyKeePass(str(path), password="made-up-export-pass").entries) == [
+        ("bank", None, "test-only-pass-3", []),
+        ("github", "alice@example.com", "test-only-pass-6", ["work", "code"]),
+        ("gitlab", None, "test-only-pass-7", []),
+    ]
