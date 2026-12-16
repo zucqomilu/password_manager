@@ -234,7 +234,12 @@ def run_command(parser, args, username, fernet):
             print("The export passwords do not match; nothing was exported.")
             return
         # Only the logged-in user's entries are passed on, so no other user's labels can reach the file
-        export_kdbx(args.path, get_storage().load_vault().get(username, {}), fernet, export_password)
+        try:
+            export_kdbx(args.path, get_storage().load_vault().get(username, {}), fernet, export_password)
+        except InvalidToken:
+            print("Export failed: some entries do not decrypt with your key. Nothing was exported.")
+            print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))
+            return
         print(f"Exported your entries to {args.path}: open it with the export password.")
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)

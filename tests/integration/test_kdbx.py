@@ -129,3 +129,24 @@ def test_main_export_kdbx_exports_the_logged_in_users_entries_only(set_test_env,
         ("bank", "test-only-pass-3"),
         ("github", "test-only-pass-2"),
     ]
+
+
+# One broken entry stops the whole export, so the output must say which to fix: each is named by label and field, as
+# pm verify and pm rotate-key do, instead of an InvalidToken traceback. The previous export stays as it was. The stray
+# token is made under a throwaway key.
+@pytest.mark.integration
+def test_main_export_kdbx_names_the_entries_that_do_not_decrypt_and_exports_nothing(set_test_env, monkeypatch, tmp_path, capsys):
+    build_vault(monkeypatch)
+    entries, stray = storage.load_vault()["alice"], Fernet(Fernet.generate_key()).encrypt(b"test-only-stray").decode()
+    storage.save_vault({"alice": {**entries, "bank": {"password": stray}, "github": {**entries["github"], "login": stray}}})
+    path = tmp_path / "alice.kdbx"
+    path.write_bytes(b"the previous export")
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "made-up-export-pass")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert capsys.readouterr().out == ("Export failed: some entries do not decrypt with your key. Nothing was exported.\n"
+                                       "Password failed to decrypt: bank\n"
+                                       "Login failed to decrypt: github\n")
+    assert path.read_bytes() == b"the previous export"
