@@ -227,6 +227,11 @@ def run_command(parser, args, username, fernet):
             return
         print("Master password changed: log in with the new one from now on.")
     elif args.command == 'export-kdbx':
+        # Loaded before the prompts, so an unreadable vault or an unreachable database is reported first
+        vault = get_storage().load_vault()
+        if vault is None:
+            print("Failed to load password vault. The vault may be corrupted or unreadable. Nothing was exported.")
+            return
         # Asked twice and compared before anything is decrypted or written: a file locked by a mistyped password
         # could never be opened
         export_password = getpass.getpass("Export password (not your master password): ")
@@ -235,7 +240,7 @@ def run_command(parser, args, username, fernet):
             return
         # Only the logged-in user's entries are passed on, so no other user's labels can reach the file
         try:
-            export_kdbx(args.path, get_storage().load_vault().get(username, {}), fernet, export_password)
+            export_kdbx(args.path, vault.get(username, {}), fernet, export_password)
         except InvalidToken:
             print("Export failed: some entries do not decrypt with your key. Nothing was exported.")
             print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))

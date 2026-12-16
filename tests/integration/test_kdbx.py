@@ -10,6 +10,7 @@ from pykeepass.exceptions import CredentialsError
 
 from password_manager import storage
 from password_manager.cli import main
+from password_manager.constants import get_vault
 from password_manager.kdbx import export_kdbx
 from password_manager.user import authenticate_user
 
@@ -149,4 +150,24 @@ def test_main_export_kdbx_names_the_entries_that_do_not_decrypt_and_exports_noth
     assert capsys.readouterr().out == ("Export failed: some entries do not decrypt with your key. Nothing was exported.\n"
                                        "Password failed to decrypt: bank\n"
                                        "Login failed to decrypt: github\n")
+    assert path.read_bytes() == b"the previous export"
+
+
+# load_vault() returns None for a vault it cannot read, which must not become an empty export over a good one, nor a
+# traceback. It is refused before the export password is asked for, so nobody types one twice for nothing.
+@pytest.mark.integration
+def test_main_export_kdbx_refuses_an_unreadable_vault(set_test_env, monkeypatch, tmp_path, capsys):
+    build_vault(monkeypatch)
+    with open(get_vault(), "w") as vault_file:
+        vault_file.write("{not json")
+    path, prompts = tmp_path / "alice.kdbx", []
+    path.write_bytes(b"the previous export")
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: prompts.append(prompt) or "made-up-export-pass")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert capsys.readouterr().out == ("Failed to load password vault. The vault may be corrupted or unreadable. "
+                                       "Nothing was exported.\n")
+    assert prompts == []
     assert path.read_bytes() == b"the previous export"
