@@ -1,4 +1,15 @@
 import pytest, base64, json, builtins, tempfile, os, shutil, subprocess, time, uuid
+
+# Point PM_DATA_DIR at a throwaway folder, so no test run touches the real data dir. This must stay above the
+# password_manager imports below: logger.py creates the data dir and opens vault.log as soon as it is imported.
+# PM_AGENT_SOCKET goes in the same folder, so no test run can reach the agent holding the real key.
+# A PM_STORAGE exported in the shell is dropped, so no test run is sent to a real database, and PM_DATABASE_URL points
+# at a socket dir with no server in it, so a connection a test did not set up fails instead of reaching one.
+os.environ["PM_DATA_DIR"] = tempfile.mkdtemp(prefix="pm-tests-")
+os.environ["PM_AGENT_SOCKET"] = os.path.join(os.environ["PM_DATA_DIR"], "agent.sock")
+os.environ.pop("PM_STORAGE", None)
+os.environ["PM_DATABASE_URL"] = f"postgresql:///password_manager?host={os.environ['PM_DATA_DIR']}"
+
 import psycopg
 import pyperclip
 import keyring
@@ -8,18 +19,6 @@ from password_manager.agent import AgentState, handle_request
 from password_manager.crypto import derive_key, wrap_data_key
 from cryptography.fernet import Fernet
 from unittest.mock import Mock, mock_open, patch
-
-
-# Point PM_DATA_DIR at a throwaway folder before any test module imports the package
-# (logger.py opens vault.log at import), so no test run touches the real data dir.
-# PM_AGENT_SOCKET goes in the same folder, so no test run can reach the agent holding the real key.
-# A PM_STORAGE exported in the shell is dropped, so no test run is sent to a real database, and PM_DATABASE_URL points
-# at a socket dir with no server in it, so a connection a test did not set up fails instead of reaching one.
-def pytest_configure(config):
-    os.environ["PM_DATA_DIR"] = tempfile.mkdtemp(prefix="pm-tests-")
-    os.environ["PM_AGENT_SOCKET"] = os.path.join(os.environ["PM_DATA_DIR"], "agent.sock")
-    os.environ.pop("PM_STORAGE", None)
-    os.environ["PM_DATABASE_URL"] = f"postgresql:///password_manager?host={os.environ['PM_DATA_DIR']}"
 
 
 def pytest_unconfigure(config):
