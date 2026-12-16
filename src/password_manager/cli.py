@@ -232,6 +232,11 @@ def run_command(parser, args, username, fernet):
         if vault is None:
             print("Failed to load password vault. The vault may be corrupted or unreadable. Nothing was exported.")
             return
+        # Versions are never exported, so a user with nothing else (or nothing at all) would get an empty file, written
+        # over any good export already there
+        if all(is_versioned_backup(label) for label in vault.get(username, {})):
+            print("You have no entries to export. Nothing was exported.")
+            return
         # Asked twice and compared before anything is decrypted or written: a file locked by a mistyped password
         # could never be opened
         export_password = getpass.getpass("Export password (not your master password): ")

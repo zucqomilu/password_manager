@@ -171,3 +171,24 @@ def test_main_export_kdbx_refuses_an_unreadable_vault(set_test_env, monkeypatch,
                                        "Nothing was exported.\n")
     assert prompts == []
     assert path.read_bytes() == b"the previous export"
+
+
+# With nothing to export (a missing vault.json, which loads as {}, looks the same) the file would be a valid but empty
+# database, written over a good export and reported as a success. Kept __vN versions of deleted labels do not count:
+# they are never exported. Refused before the export password is asked for.
+@pytest.mark.integration
+@pytest.mark.parametrize("kept_labels", [[], ["github__v1"]], ids=["no entries", "only versions"])
+def test_main_export_kdbx_refuses_to_export_when_there_are_no_entries(set_test_env, monkeypatch, tmp_path, capsys, kept_labels):
+    build_vault(monkeypatch)
+    entries = storage.load_vault()["alice"]
+    storage.save_vault({"alice": {label: entries[label] for label in kept_labels}})
+    path, prompts = tmp_path / "alice.kdbx", []
+    path.write_bytes(b"the previous export")
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: prompts.append(prompt) or "made-up-export-pass")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(path)])
+
+    assert capsys.readouterr().out == "You have no entries to export. Nothing was exported.\n"
+    assert prompts == []
+    assert path.read_bytes() == b"the previous export"
