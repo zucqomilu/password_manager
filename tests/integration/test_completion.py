@@ -67,3 +67,18 @@ def test_tab_after_pm_generate_in_real_bash_offers_no_file_names(tmp_path):
            "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
 
     assert "SOMEFILE.txt" not in press_tab_twice_in_bash("pm generate ", tmp_path, env)
+
+
+# The path of pm export-kdbx is an argument where files are what the user wants: Tab offers the previous export to
+# replace and the directories on the way to another place. Checked in a real bash, since the names come from the shell.
+@pytest.mark.integration
+def test_tab_after_pm_export_kdbx_in_real_bash_offers_file_and_directory_names(tmp_path):
+    (tmp_path / "alice.kdbx").touch()
+    (tmp_path / "Documents").mkdir()
+    env = {**os.environ, "PM_DATA_DIR": str(tmp_path / "pm"),
+           "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+
+    shown = press_tab_twice_in_bash("pm export-kdbx ", tmp_path, env)
+
+    assert "alice.kdbx" in shown
+    assert "Documents/" in shown
