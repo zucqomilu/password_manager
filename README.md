@@ -21,6 +21,7 @@ The project is currently intended for **learning and personal use**, with the lo
 * `pm verify` checks that every stored password and login still decrypts
 * `pm rotate-key` re-encrypts the whole vault under a new data key, with backups first and safe to interrupt
 * `pm passwd` changes the master password without re-encrypting the vault, with a `users.json` backup first
+* `pm export-kdbx` writes your entries to a KeePass file under its own export password, to read them on a phone
 * Shell tab-completion for commands, options, labels and tags (via `argcomplete`), without decrypting anything
 * Sessions held by a per-user agent process: the data key stays in memory, never on disk or in the keyring
 * Best-effort memory hardening: no core dumps, no memory reads by other processes, the agent's key kept out of swap and zeroed when the session ends
@@ -291,6 +292,8 @@ argcomplete==3.7.2
 
 Optional, for the PostgreSQL backend (the `postgres` extra): a PostgreSQL server and `psycopg[binary]==3.3.6`. `pm` imports `psycopg` only when it connects to the database, so a JSON-only install does not need it.
 
+Optional, for `pm export-kdbx` (the `kdbx` extra): `pykeepass==4.2.0`. No other command imports it.
+
 ## Installation
 
 Clone the repository:
@@ -341,6 +344,20 @@ sudo -u postgres createdb -O $USER password_manager
 
 Then move your vault over with `pm db import`; see [Move the vault to PostgreSQL and back](#move-the-vault-to-postgresql-and-back).
 
+### KeePass export (optional)
+
+`pm export-kdbx` needs the `kdbx` extra (the `dev` extra already includes `pykeepass`):
+
+```bash
+pip install -e ".[kdbx]"
+```
+
+If you installed `pm` with pipx, add the library to that install instead:
+
+```bash
+pipx inject password_manager pykeepass==4.2.0
+```
+
 ### Shell completion
 
 `pm` supports tab-completion in bash through `argcomplete`. `pm` prints its own completion script, so set it up once with:
@@ -359,6 +376,7 @@ What completes:
 * Subcommands after `pm `, and options only once a `-` is typed.
 * Labels for `get`, `set`, `remove` and `delete`, without `__vN` versions.
 * Tags for `--tag`; for `remove`, only the tags of the label already typed.
+* File and directory names for the path of `export-kdbx`.
 * Nothing for `generate`'s new label, `--password`, `--login` or `--username`, so a file name can never slip into a password.
 
 Labels and tags are read from `vault.json`, where they are stored in plain text. Completion never decrypts anything and never contacts the session agent or reads `users.json`, so it also works (and shows labels) when you are logged out. A damaged vault simply offers no suggestions.
@@ -384,6 +402,7 @@ list
 verify
 rotate-key
 passwd
+export-kdbx
 db
 completion
 ```
@@ -774,6 +793,42 @@ A change that stops because `users.json` could not be read or backed up, or beca
 
 **The old master password still opens old copies.** The `users_backup_*.json` files (including the one just made) and the PostgreSQL `users` table from `pm db import` still hold your data key wrapped under the old password. If the old password may have leaked, delete those backups once the new password works; the data key itself stays the same, so for a full reset also run `pm rotate-key` afterwards.
 
+### Export to KeePass for a phone
+
+```bash
+pm export-kdbx ~/alice.kdbx
+```
+
+Writes your current entries to a KeePass file (KDBX 4) that apps such as KeePassium or Strongbox open on an iPhone. You need a logged-in session and the [`kdbx` extra](#keepass-export-optional). You are asked for an **export password** twice; nothing you type is echoed, and there is no option for it, so it never ends up in your shell history. On success:
+
+```text
+Exported your entries to /home/alice/alice.kdbx: open it with the export password.
+```
+
+* **What it holds.** Each label becomes a title, with its login as the username, its password and its tags. `__vN` versions are left out, and so are other users' entries. With `PM_STORAGE=postgres` the entries come from the database.
+* **Choose a long export password, different from your master password.** The file is made to leave your machine, and this password is all that protects it. `pm` refuses an empty one but does not check its strength or whether you reused the master password. `pm` does not store it: if you forget it, export again with a new one.
+* **Replacing a file.** A file already at that path is replaced without asking, and only once the new one is complete. The new file is `0600`.
+
+**When it refuses**, nothing is written and a previous export stays as it was: the two passwords differ or are empty, the vault cannot be read, you have no entries, or `pykeepass` is not installed. If an entry does not decrypt, nothing is exported either, and each such entry is named:
+
+```text
+Export failed: some entries do not decrypt with your key. Nothing was exported.
+Password failed to decrypt: bank
+```
+
+#### Get it onto the phone
+
+`pm` only writes the local file; copying it is up to you. For example, to a server of your own over SSH, into a directory only you can read:
+
+```bash
+ssh myserver 'mkdir -p -m 700 keepass'
+rsync ~/alice.kdbx myserver:keepass/
+```
+
+`rsync` replaces the server's copy only once the upload is complete, so the phone never sees half a file. In the phone app, add the file from that server (over SFTP or WebDAV, whichever the app and the server support) and unlock it with the export password.
+
+**Treat the phone's copy as read-only.** The export goes one way: `pm` never reads the file back, and the next export replaces it, so anything you add or change on the phone is lost. If the app can open a database read-only, turn that on. Change passwords with `pm`, then export and copy again.
+
 ### Move the vault to PostgreSQL and back
 
 Both commands need a logged-in session.
@@ -886,11 +941,14 @@ password_manager/
 │       ├── __init__.py
 │       ├── agent.py
 │       ├── cli.py
+│       ├── clipboard.py
 │       ├── constants.py
 │       ├── core.py
 │       ├── crypto.py
+│       ├── kdbx.py
 │       ├── logger.py
 │       ├── memory.py
+│       ├── passwd.py
 │       ├── postgres_storage.py
 │       ├── rotation.py
 │       ├── session.py
@@ -914,8 +972,10 @@ password_manager/
 | `constants.py`        | Paths, keyring IDs, session TTL, clipboard timeout |
 | `core.py`             | Password generation and vault operations           |
 | `crypto.py`           | Salt generation and cryptographic key derivation   |
+| `kdbx.py`             | Exporting a user's entries to a KeePass file       |
 | `logger.py`           | Application logging                                |
 | `memory.py`           | Process hardening, locking and zeroing the key     |
+| `passwd.py`           | Changing the master password                       |
 | `postgres_storage.py` | PostgreSQL vault, schema, import, verify, export   |
 | `rotation.py`         | Re-encrypting the vault under a new data key       |
 | `session.py`          | Login, logout and the agent-backed cipher          |
@@ -944,7 +1004,7 @@ No test can touch the real operating-system keyring, the real session agent or y
 
 The PostgreSQL tests need `initdb` and `pg_ctl` on the `PATH` (the `postgresql` package), but no running server: the test run starts its own throwaway cluster in a temporary directory, with only a local socket and no TCP port, gives each test an empty database, and removes it all at the end. A `PM_STORAGE` set in your shell is ignored during tests, and `PM_DATABASE_URL` points at a directory with no server in it, so no test can reach your real database.
 
-The current test suite contains **519 tests**.
+The current test suite contains **539 tests**.
 
 Coverage can be generated with:
 
@@ -955,8 +1015,8 @@ pytest --cov --cov-report=term-missing
 The current implementation achieves:
 
 ```text
-1153 statements
-1153 statements covered
+1207 statements
+1207 statements covered
 100% coverage
 ```
 
@@ -1018,6 +1078,14 @@ Users should protect:
 
 `pm rotate-key` protects the current vault, but it cannot reach copies made earlier. A `vault_backup_*.json`, `pm db export` or copied data directory from before the rotation is still encrypted under the old key, and the matching `users_backup_*.json` still unwraps it with your master password. If the reason for rotating is that the old key may have leaked, delete those older copies as well.
 
+### KeePass exports
+
+A file from `pm export-kdbx` holds all your current passwords, and its export password is the only thing protecting it: anyone with a copy can guess at that password offline for as long as they like. Each guess costs an Argon2d run (64 MiB, 14 iterations, with a new salt for every export), which slows guessing down but does not save a short password.
+
+The file contains neither your master password nor your data key, so it does not unlock the vault itself. Neither `pm passwd` nor `pm rotate-key` affects it. If an export password leaks, replacing the file is not enough: copies made earlier still open with it, so change the passwords stored in it as well.
+
+In the KeePass file, titles, usernames and tags are encrypted along with the passwords.
+
 ### Session key
 
 The Fernet encryption key is held only in the session agent's memory while a session is active. Any process running as your user can ask the agent to decrypt values during that time, the same trust model as `ssh-agent`. Such a process cannot read the agent's memory directly, though: see [Memory hardening](#memory-hardening), including its limits.
@@ -1029,8 +1097,7 @@ Sessions expire after 15 minutes without use.
 The project is actively being developed. Current limitations include:
 
 * No password recovery mechanism
-* No built-in master-password change workflow (key wrapping makes one possible without re-encrypting the vault; `pm rotate-key` changes the data key, not the master password)
-* No synchronization between devices
+* No synchronization between devices: `pm export-kdbx` makes a one-way copy that has to be copied again after each change
 * No secure remote backup mechanism
 * No graphical user interface
 * With the PostgreSQL backend, users stay in `users.json`, and tab-completion reads labels and tags from `vault.json`
