@@ -18,10 +18,15 @@ pm = "password_manager.cli:main"
 postgres = [
     "psycopg[binary]==3.3.6",
 ]
+# pm export-kdbx; without it pm never imports pykeepass
+kdbx = [
+    "pykeepass==4.2.0",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "psycopg[binary]==3.3.6",
+    "pykeepass==4.2.0",
 ]
 
 [build-system]

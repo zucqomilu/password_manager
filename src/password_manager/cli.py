@@ -1,5 +1,6 @@
 import argparse
 import getpass
+import importlib.util
 import argcomplete
 from cryptography.fernet import InvalidToken
 from .logger import logger
@@ -10,6 +11,7 @@ from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
 from .passwd import PasswordChangeAborted, change_master_password
+from .kdbx import export_kdbx
 from .storage import get_storage, load_users, load_vault
 
 # Tab-completion for label arguments: label names are plain text in vault.json,
@@ -129,6 +131,12 @@ def build_parser():
     passwd_parser = subparsers.add_parser('passwd', help='Change your master password (asks for the current one, then the new one twice)')
     passwd_parser.add_argument('--password', help='Current master password (optional for scripting)').completer = no_completions
 
+    # === EXPORT KDBX ===
+    # No flag for the export password, as for passwd's new one: it would stay in the shell history and in
+    # /proc/<pid>/cmdline
+    export_kdbx_parser = subparsers.add_parser('export-kdbx', help='Write your entries to a KeePass file locked by a separate export password')
+    export_kdbx_parser.add_argument('path', help='The .kdbx file to write (replaced if it exists)')
+
     # === DB ===
     db_parser = subparsers.add_parser('db', help='Move the vault between the JSON files and Postgres')
     db_subparsers = db_parser.add_subparsers(dest='db_command', required=True)
@@ -219,6 +227,45 @@ def run_command(parser, args, username, fernet):
             print(f"Password change aborted: {e}")
             return
         print("Master password changed: log in with the new one from now on.")
+    elif args.command == 'export-kdbx':
+        # Checked without importing it, before the vault is loaded or a password is asked for
+        if importlib.util.find_spec("pykeepass") is None:
+            print("pm export-kdbx needs pykeepass, which is not installed; nothing was exported.\n"
+                  "Install pm with its kdbx extra, or under pipx run: "
+                  "pipx inject password_manager pykeepass==4.2.0")
+            return
+        # Loaded before the prompts, so an unreadable vault or an unreachable database is reported first
+        vault = get_storage().load_vault()
+        if vault is None:
+            print("Failed to load password vault. The vault may be corrupted or unreadable. Nothing was exported.")
+            return
+        # Versions are never exported, so a user with nothing else (or nothing at all) would get an empty file, written
+        # over any good export already there
+        if all(is_versioned_backup(label) for label in vault.get(username, {})):
+            print("You have no entries to export. Nothing was exported.")
+            return
+        # Asked twice and compared before anything is decrypted or written: a file locked by a mistyped password
+        # could never be opened
+        export_password = getpass.getpass("Export password (not your master password): ")
+        # KeePass would accept it, and the file would then be readable by anyone who gets a copy
+        if not export_password:
+            print("The export password cannot be empty; nothing was exported.")
+            return
+        if export_password != getpass.getpass("Repeat the export password: "):
+            print("The export passwords do not match; nothing was exported.")
+            return
+        # Only the logged-in user's entries are passed on, so no other user's labels can reach the file
+        try:
+            export_kdbx(args.path, vault.get(username, {}), fernet, export_password)
+        # A missing directory, no permission, a full disk: the file is renamed into place last, so nothing changed
+        except OSError as error:
+            print(f"Export failed: {args.path} could not be written ({error.strerror}). Nothing was exported.")
+            return
+        except InvalidToken:
+            print("Export failed: some entries do not decrypt with your key. Nothing was exported.")
+            print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))
+            return
+        print(f"Exported your entries to {args.path}: open it with the export password.")
     elif args.command == 'db' and args.db_command == 'import':
         import_to_postgres(username, fernet)
     elif args.command == 'db':

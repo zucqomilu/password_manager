@@ -71,10 +71,15 @@ def save_vault(data):
 # Write to a temp file in the target's folder, flush it to disk, then rename it over the target,
 # so a crash mid-write leaves either the complete old file or the complete new one
 def write_json_atomically(path, data):
-    f = tempfile.NamedTemporaryFile('w', dir=os.path.dirname(path), delete=False)
+    write_bytes_atomically(path, json.dumps(data, indent=4).encode())
+
+# data replaces the file at path, or the file is left as it was: a temp file with a random name in the same directory,
+# created 0600 whatever the umask (mkstemp), written and fsynced, then renamed over path
+def write_bytes_atomically(path, data):
+    f = tempfile.NamedTemporaryFile('wb', dir=os.path.dirname(path), delete=False)
     try:
         with f:
-            json.dump(data, f, indent=4)
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         os.replace(f.name, path)
