@@ -809,7 +809,7 @@ Exported your entries to /home/alice/alice.kdbx: open it with the export passwor
 * **Choose a long export password, different from your master password.** The file is made to leave your machine, and this password is all that protects it. `pm` refuses an empty one but does not check its strength or whether you reused the master password. `pm` does not store it: if you forget it, export again with a new one.
 * **Replacing a file.** A file already at that path is replaced without asking, and only once the new one is complete. The new file is `0600`.
 
-**When it refuses**, nothing is written and a previous export stays as it was: the two passwords differ or are empty, the vault cannot be read, you have no entries, or `pykeepass` is not installed. If an entry does not decrypt, nothing is exported either, and each such entry is named:
+**When it refuses**, nothing is written and a previous export stays as it was: the two passwords differ or are empty, the vault cannot be read, you have no entries, `pykeepass` is not installed, or the file cannot be written (a missing directory, for example). If an entry does not decrypt, nothing is exported either, and each such entry is named:
 
 ```text
 Export failed: some entries do not decrypt with your key. Nothing was exported.
@@ -1004,7 +1004,7 @@ No test can touch the real operating-system keyring, the real session agent or y
 
 The PostgreSQL tests need `initdb` and `pg_ctl` on the `PATH` (the `postgresql` package), but no running server: the test run starts its own throwaway cluster in a temporary directory, with only a local socket and no TCP port, gives each test an empty database, and removes it all at the end. A `PM_STORAGE` set in your shell is ignored during tests, and `PM_DATABASE_URL` points at a directory with no server in it, so no test can reach your real database.
 
-The current test suite contains **539 tests**.
+The current test suite contains **541 tests**.
 
 Coverage can be generated with:
 
@@ -1015,8 +1015,8 @@ pytest --cov --cov-report=term-missing
 The current implementation achieves:
 
 ```text
-1207 statements
-1207 statements covered
+1210 statements
+1210 statements covered
 100% coverage
 ```
 

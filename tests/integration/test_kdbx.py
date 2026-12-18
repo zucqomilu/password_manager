@@ -234,3 +234,20 @@ def test_main_export_kdbx_refuses_an_empty_export_password(set_test_env, monkeyp
     assert capsys.readouterr().out == "The export password cannot be empty; nothing was exported.\n"
     assert prompts == ["Export password (not your master password): "]
     assert list(tmp_path.iterdir()) == []
+
+
+# A path that cannot be written (a directory that does not exist, or a directory given as the file) is an ordinary
+# typing mistake: the output names the path as typed and the system's reason, not a traceback about a temp file nobody
+# asked for. Nothing is left behind, the temp file included.
+@pytest.mark.integration
+@pytest.mark.parametrize("name, reason", [("missing/alice.kdbx", "No such file or directory"), ("exports", "Is a directory")])
+def test_main_export_kdbx_says_why_the_file_could_not_be_written(set_test_env, monkeypatch, tmp_path, capsys, name, reason):
+    build_vault(monkeypatch)
+    (tmp_path / "exports").mkdir()
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "made-up-export-pass")
+    capsys.readouterr()
+
+    main(["export-kdbx", str(tmp_path / name)])
+
+    assert capsys.readouterr().out == f"Export failed: {tmp_path / name} could not be written ({reason}). Nothing was exported.\n"
+    assert [child.name for child in tmp_path.rglob("*")] == ["exports"]

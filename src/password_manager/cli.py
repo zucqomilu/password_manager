@@ -257,6 +257,10 @@ def run_command(parser, args, username, fernet):
         # Only the logged-in user's entries are passed on, so no other user's labels can reach the file
         try:
             export_kdbx(args.path, vault.get(username, {}), fernet, export_password)
+        # A missing directory, no permission, a full disk: the file is renamed into place last, so nothing changed
+        except OSError as error:
+            print(f"Export failed: {args.path} could not be written ({error.strerror}). Nothing was exported.")
+            return
         except InvalidToken:
             print("Export failed: some entries do not decrypt with your key. Nothing was exported.")
             print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))
