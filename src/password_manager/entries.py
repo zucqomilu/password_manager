@@ -44,8 +44,18 @@ def open_entry(entry, fernet):
 # old-format user ({label: entry}, until pm encrypt-labels) comes back as it is. Format 2 is told apart by "format"
 # being the number 2: an old-format user may have a label called "format", but its value is always a dict.
 def open_entries(user, fernet):
-    return (dict(open_entry(entry, fernet) for entry in user["entries"].values()) if is_format_2(user)
+    return (unique_labels([open_entry(entry, fernet) for entry in user["entries"].values()]) if is_format_2(user)
             else user)
+
+
+# seal_entries() never writes two entries with one label, so two of them mean damage or tampering: keeping either
+# would hide the other, and the next save would drop it for good. The message never names the label, which is what
+# format 2 keeps secret.
+def unique_labels(opened):
+    labels = dict(opened)
+    if len(labels) != len(opened):
+        raise ValueError("two entries in the vault have the same label")
+    return labels
 
 
 def is_format_2(user):

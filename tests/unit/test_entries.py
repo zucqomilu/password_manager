@@ -88,3 +88,18 @@ def test_open_entries_raises_invalid_token_when_a_label_or_tag_does_not_decrypt(
     with pytest.raises(InvalidToken):
         open_entries({**user, "entries": {**user["entries"], entry_id: {**entry, field: foreign_entry[field]}}},
                      fernet)
+
+
+# seal_entries() never writes two entries with one label, so two of them in a file means damage or tampering. Keeping
+# either would hide the other one, and the next save would drop it for good, so the load stops instead. The message
+# does not name the label: labels are what format 2 keeps secret, and errors end up in vault.log.
+@pytest.mark.unit
+def test_open_entries_refuses_two_entries_that_decrypt_to_the_same_label():
+    fernet = Fernet(Fernet.generate_key())
+    first = seal_entries({"github": {"password": fernet.encrypt(b"test-only-pass-1").decode()}}, {}, fernet)
+    second = seal_entries({"github": {"password": fernet.encrypt(b"test-only-pass-2").decode()}}, {}, fernet)
+
+    with pytest.raises(ValueError) as error:
+        open_entries({"format": 2, "entries": {**first["entries"], **second["entries"]}}, fernet)
+
+    assert "github" not in str(error.value)
