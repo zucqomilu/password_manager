@@ -112,29 +112,37 @@ def validate_vault(data) -> bool:
         if not isinstance(labels, dict):
             logger.error(f"Vault entry for user '{username}' must be a dict, got {type(labels).__name__}.")
             return False
-        
-        for label, entry in labels.items():
-            if not isinstance(entry, dict):
-                logger.error(f"Vault entry '{username}:{label}' must be a dict, got {type(entry).__name__}.")
-                return False
 
-            if "password" not in entry:
-                logger.error(f"Vault entry '{username}:{label}' is missing required 'password' field.")
-                return False
+        # A format-2 user (pm encrypt-labels) keeps its entries under random ids; "format" being the number 2 tells
+        # it apart, as an old-format label called "format" always holds a dict. Messages name the id, never a label.
+        entries = labels["entries"] if labels.get("format") == 2 else labels
+        if not all(validate_entry(username, name, entry) for name, entry in entries.items()):
+            return False
 
-            if not is_valid_base64(entry["password"]):
-                logger.error(f"Vault entry '{username}:{label}' has invalid base64 password.")
-                return False
+    return True
 
-            if "login" in entry and not is_valid_base64(entry["login"]):
-                logger.error(f"Vault entry '{username}:{label}' has invalid base64 login.")
-                return False
+def validate_entry(username, label, entry) -> bool:
+    if not isinstance(entry, dict):
+        logger.error(f"Vault entry '{username}:{label}' must be a dict, got {type(entry).__name__}.")
+        return False
 
-            if "tags" in entry:
-                if not isinstance(entry["tags"], list) or not all(
-                        isinstance(tag, str) for tag in entry["tags"]
-                ):
-                    logger.error(f"Vault entry '{username}:{label}' has invalid tags format.")
-                    return False
+    if "password" not in entry:
+        logger.error(f"Vault entry '{username}:{label}' is missing required 'password' field.")
+        return False
+
+    if not is_valid_base64(entry["password"]):
+        logger.error(f"Vault entry '{username}:{label}' has invalid base64 password.")
+        return False
+
+    if "login" in entry and not is_valid_base64(entry["login"]):
+        logger.error(f"Vault entry '{username}:{label}' has invalid base64 login.")
+        return False
+
+    if "tags" in entry:
+        if not isinstance(entry["tags"], list) or not all(
+                isinstance(tag, str) for tag in entry["tags"]
+        ):
+            logger.error(f"Vault entry '{username}:{label}' has invalid tags format.")
+            return False
 
     return True

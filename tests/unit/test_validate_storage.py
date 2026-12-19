@@ -2,6 +2,7 @@ import pytest, logging, base64
 from cryptography.fernet import Fernet
 from ..conftest import b64
 from password_manager.crypto import wrap_data_key
+from password_manager.entries import seal_entries
 from password_manager.validate_storage import validate_users, validate_vault, is_valid_base64
 
 
@@ -252,6 +253,17 @@ def test_validate_users_wrong_decoded_length(caplog, valid_user, val):
 @pytest.mark.unit
 def test_validate_vault_valid(valid_vault):
     assert validate_vault(valid_vault) is True
+
+
+# --- Format 2 next to the old format ---
+# Until every user runs pm encrypt-labels, a vault holds both shapes: alice's entries under random ids with their
+# label and tags as tokens, bob's {label: entry} as today. Every load and save goes through validate_vault, so it
+# must accept both, or a converted user would lock everyone out of the vault.
+@pytest.mark.unit
+def test_validate_vault_accepts_format_2_and_old_format_users_side_by_side(valid_vault, fernet):
+    alice = seal_entries(valid_vault["alice"], {}, fernet)
+
+    assert validate_vault({"alice": alice, "bob": valid_vault["alice"]}) is True
 
 
 # --- Multiple users, one invalid ---
