@@ -287,6 +287,23 @@ def test_validate_vault_refuses_a_format_2_entry_without_a_label_token_or_with_p
     assert not [word for word in ("github", "work") if word in caplog.text]
 
 
+# --- A format-2 entry's password and login are checked as in the old format ---
+# Sealing keeps the password and login tokens as they are, so a format-2 entry must pass the same checks an
+# old-format one does: a broken password or login is refused at load, naming only the entry's id.
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [
+    {"password": "this is not base64!"},
+    {"login": "this is not base64!"},
+], ids=["password", "login"])
+def test_validate_vault_refuses_a_format_2_entry_whose_password_or_login_is_not_base64(
+        caplog, valid_vault, fernet, change):
+    alice = seal_entries(valid_vault["alice"], {}, fernet)
+    [(entry_id, entry), *_] = alice["entries"].items()
+
+    assert validate_vault({"alice": {**alice, "entries": {**alice["entries"], entry_id: {**entry, **change}}}}) is False
+    assert f"Vault entry 'alice:{entry_id}' has invalid base64 {next(iter(change))}." in caplog.text
+
+
 # --- A format-2 user has exactly its format and its entries ---
 # Anything else is damage, refused at load rather than half read: a format of 2.0 is not format 2, an entries that is
 # not a dict must give False instead of crashing the load, and a field next to the two would be dropped by the next
