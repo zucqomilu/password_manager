@@ -37,3 +37,9 @@ def open_entry(entry, fernet):
     return (fernet.decrypt(entry["label"].encode()).decode(),
             {**{field: value for field, value in entry.items() if field != "label"},
              "tags": [fernet.decrypt(tag.encode()).decode() for tag in entry["tags"]]})
+
+
+# The way back at the storage boundary: a format-2 user in today's {label: entry} shape, so every command keeps
+# working on plain labels and tags. Only labels and tags are decrypted; passwords and logins stay tokens.
+def open_entries(user, fernet):
+    return dict(open_entry(entry, fernet) for entry in user["entries"].values())

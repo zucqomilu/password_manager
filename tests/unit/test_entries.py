@@ -3,7 +3,7 @@ import json
 import pytest
 from cryptography.fernet import Fernet
 
-from password_manager.entries import seal_entries
+from password_manager.entries import open_entries, seal_entries
 
 
 # A format-2 user keeps no name in plain text: each entry sits under a random id, and its label and every tag are
@@ -43,3 +43,16 @@ def test_seal_entries_keeps_the_id_and_tokens_of_an_entry_that_did_not_change():
 
     assert {entry_id: resealed[entry_id] for entry_id in sealed} == sealed
     assert len(resealed) == 2
+
+
+# open_entries() is the way back at the storage boundary: it turns a format-2 user into today's {label: entry}
+# shape, so every command keeps working on plain labels and tags. Only the label and tags are decrypted; the password
+# and login stay tokens, decrypted only by the command that needs them, as today.
+@pytest.mark.unit
+def test_open_entries_gives_a_format_2_users_labels_and_tags_in_plain_text_keyed_by_label():
+    fernet = Fernet(Fernet.generate_key())
+    entries = {"github": {"password": fernet.encrypt(b"test-only-pass-1").decode(),
+                          "login": fernet.encrypt(b"alice@example.com").decode(), "tags": ["work", "code"]},
+               "bank": {"password": fernet.encrypt(b"test-only-pass-2").decode(), "tags": []}}
+
+    assert open_entries(seal_entries(entries, {}, fernet), fernet) == entries
