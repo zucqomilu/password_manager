@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from password_manager.entries import open_entries, seal_entries
 
@@ -69,3 +69,22 @@ def test_open_entries_passes_an_old_format_user_through_unchanged():
             "entries": {"password": fernet.encrypt(b"test-only-pass-3").decode(), "tags": []}}
 
     assert open_entries(user, fernet) == user
+
+
+# A label or tag sealed under another key (a damaged file, or a vault rotated without this entry) must stop the
+# load, never come back as garbage or be skipped: a skipped entry would look deleted, and the next save would drop
+# it for good. The other entry is fine, so the failure is the bad one's alone.
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["label", "tags"])
+def test_open_entries_raises_invalid_token_when_a_label_or_tag_does_not_decrypt(field):
+    fernet, other = Fernet(Fernet.generate_key()), Fernet(Fernet.generate_key())
+    password = fernet.encrypt(b"test-only-pass-1").decode()
+    user = seal_entries({"github": {"password": password, "tags": ["work"]},
+                         "bank": {"password": password, "tags": ["home"]}}, {}, fernet)
+    [(entry_id, entry), *_] = user["entries"].items()
+    foreign = seal_entries({"github": {"password": password, "tags": ["work"]}}, {}, other)
+    [foreign_entry] = foreign["entries"].values()
+
+    with pytest.raises(InvalidToken):
+        open_entries({**user, "entries": {**user["entries"], entry_id: {**entry, field: foreign_entry[field]}}},
+                     fernet)
