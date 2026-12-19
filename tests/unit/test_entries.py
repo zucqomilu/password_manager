@@ -26,3 +26,20 @@ def test_seal_entries_encrypts_each_label_and_tag_and_gives_a_new_entry_a_random
     assert not [name for name in ('"github"', '"work"', '"code"') if name in json.dumps(sealed)]
     assert entry_id not in {"github", "work", "code"}
     assert set(seal_entries(entries, {}, fernet)["entries"]).isdisjoint(sealed["entries"])
+
+
+# Every save seals the whole user again, so an entry that did not change keeps its id and its very tokens: a save
+# then rewrites only what changed (fewer rows in Postgres, a smaller diff for a later sync), and an id stays the
+# entry's name for good. "Did not change" is judged on the decrypted label and tags and the password and login
+# tokens as stored. Adding another entry leaves the first one as it was.
+@pytest.mark.unit
+def test_seal_entries_keeps_the_id_and_tokens_of_an_entry_that_did_not_change():
+    fernet = Fernet(Fernet.generate_key())
+    github = {"password": fernet.encrypt(b"test-only-pass-1").decode(), "tags": ["work"]}
+    bank = {"password": fernet.encrypt(b"test-only-pass-2").decode(), "tags": []}
+    sealed = seal_entries({"github": github}, {}, fernet)["entries"]
+
+    resealed = seal_entries({"github": github, "bank": bank}, sealed, fernet)["entries"]
+
+    assert {entry_id: resealed[entry_id] for entry_id in sealed} == sealed
+    assert len(resealed) == 2

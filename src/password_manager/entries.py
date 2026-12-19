@@ -5,13 +5,35 @@ import secrets
 # so the id cannot confirm a guessed label), and its label and every tag are Fernet tokens. Fernet uses a fresh IV
 # per call, so equal tags on two entries give different tokens. The password and login are already tokens and are
 # kept as they are, so no password is decrypted while sealing.
+#
+# An entry that did not change keeps its id and its very tokens, so a save rewrites only what changed. "Did not
+# change" compares the decrypted label and tags and the password and login tokens as stored. A sealed entry that
+# does not decrypt raises InvalidToken: a wrong key never leads to a save that drops or renames entries.
 def seal_entries(entries, sealed, fernet):
+    previous = {label: (entry_id, opened)
+                for entry_id, (label, opened) in ((entry_id, open_entry(entry, fernet))
+                                                  for entry_id, entry in sealed.items())}
     return {"format": 2,
-            "entries": {secrets.token_urlsafe(16): seal_entry(label, entry, fernet)
-                        for label, entry in entries.items()}}
+            "entries": dict(kept_or_sealed(label, entry, previous.get(label), sealed, fernet)
+                            for label, entry in entries.items())}
+
+
+def kept_or_sealed(label, entry, previous, sealed, fernet):
+    return ((previous[0], sealed[previous[0]]) if previous and previous[1] == with_tags(entry)
+            else (secrets.token_urlsafe(16), seal_entry(label, entry, fernet)))
+
+
+def with_tags(entry):
+    return {**entry, "tags": entry.get("tags", [])}
 
 
 def seal_entry(label, entry, fernet):
     return {**entry,
             "label": fernet.encrypt(label.encode()).decode(),
             "tags": [fernet.encrypt(tag.encode()).decode() for tag in entry.get("tags", [])]}
+
+
+def open_entry(entry, fernet):
+    return (fernet.decrypt(entry["label"].encode()).decode(),
+            {**{field: value for field, value in entry.items() if field != "label"},
+             "tags": [fernet.decrypt(tag.encode()).decode() for tag in entry["tags"]]})
