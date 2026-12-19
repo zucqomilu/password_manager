@@ -40,6 +40,13 @@ def open_entry(entry, fernet):
 
 
 # The way back at the storage boundary: a format-2 user in today's {label: entry} shape, so every command keeps
-# working on plain labels and tags. Only labels and tags are decrypted; passwords and logins stay tokens.
+# working on plain labels and tags. Only labels and tags are decrypted; passwords and logins stay tokens. An
+# old-format user ({label: entry}, until pm encrypt-labels) comes back as it is. Format 2 is told apart by "format"
+# being the number 2: an old-format user may have a label called "format", but its value is always a dict.
 def open_entries(user, fernet):
-    return dict(open_entry(entry, fernet) for entry in user["entries"].values())
+    return (dict(open_entry(entry, fernet) for entry in user["entries"].values()) if is_format_2(user)
+            else user)
+
+
+def is_format_2(user):
+    return user.get("format") == 2

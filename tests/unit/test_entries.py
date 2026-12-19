@@ -56,3 +56,16 @@ def test_open_entries_gives_a_format_2_users_labels_and_tags_in_plain_text_keyed
                "bank": {"password": fernet.encrypt(b"test-only-pass-2").decode(), "tags": []}}
 
     assert open_entries(seal_entries(entries, {}, fernet), fernet) == entries
+
+
+# Until pm encrypt-labels converts a user, their entries stay in the old shape, {label: entry}, so open_entries()
+# hands them back as they are. An old-format user may even have labels called "format" and "entries": a format-2
+# user is told apart by "format" being the number 2, which an old-format entry (always a dict) never is.
+@pytest.mark.unit
+def test_open_entries_passes_an_old_format_user_through_unchanged():
+    fernet = Fernet(Fernet.generate_key())
+    user = {"github": {"password": fernet.encrypt(b"test-only-pass-1").decode(), "tags": ["work"]},
+            "format": {"password": fernet.encrypt(b"test-only-pass-2").decode()},
+            "entries": {"password": fernet.encrypt(b"test-only-pass-3").decode(), "tags": []}}
+
+    assert open_entries(user, fernet) == user
