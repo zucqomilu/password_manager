@@ -1,4 +1,5 @@
 import base64
+import re
 from .logger import logger
 
 REQUIRED_USER_KEYS = {"auth_salt", "enc_salt", "password"}
@@ -39,6 +40,19 @@ def is_strict_base64(value, expected_decoded_len):
         return isinstance(value, str) and len(base64.b64decode(value, validate=True)) == expected_decoded_len
     except ValueError:
         return False
+
+# A Fernet token, judged by its shape alone (no key needed): url-safe base64 of the version byte 0x80, then an
+# 8-byte timestamp, a 16-byte IV, whole 16-byte AES blocks and a 32-byte HMAC. Plain text such as "work" is itself
+# valid base64, so a check for base64 alone would let a plain-text label or tag through.
+FERNET_TOKEN_OVERHEAD = 1 + 8 + 16 + 32
+
+def is_fernet_token(value):
+    return (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+=*", value) is not None
+            and is_fernet_layout(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))))
+
+def is_fernet_layout(decoded):
+    return (len(decoded) > FERNET_TOKEN_OVERHEAD and (len(decoded) - FERNET_TOKEN_OVERHEAD) % 16 == 0
+            and decoded[0] == 0x80)
 
 # bool is an int subclass, so exclude it explicitly
 def is_positive_int(value):
@@ -115,8 +129,11 @@ def validate_vault(data) -> bool:
 
         # A format-2 user (pm encrypt-labels) keeps its entries under random ids; "format" being the number 2 tells
         # it apart, as an old-format label called "format" always holds a dict. Messages name the id, never a label.
-        entries = labels["entries"] if labels.get("format") == 2 else labels
-        if not all(validate_entry(username, name, entry) for name, entry in entries.items()):
+        if labels.get("format") == 2:
+            if not all(validate_format_2_entry(username, entry_id, entry)
+                       for entry_id, entry in labels["entries"].items()):
+                return False
+        elif not all(validate_entry(username, label, entry) for label, entry in labels.items()):
             return False
 
     return True
@@ -144,5 +161,21 @@ def validate_entry(username, label, entry) -> bool:
         ):
             logger.error(f"Vault entry '{username}:{label}' has invalid tags format.")
             return False
+
+    return True
+
+# A format-2 entry keeps its label and every tag as Fernet tokens; one left in plain text is refused. The message
+# names the entry's random id, never the label or tag.
+def validate_format_2_entry(username, entry_id, entry) -> bool:
+    if not validate_entry(username, entry_id, entry):
+        return False
+
+    if not is_fernet_token(entry.get("label")):
+        logger.error(f"Vault entry '{username}:{entry_id}' has no encrypted label.")
+        return False
+
+    if not all(is_fernet_token(tag) for tag in entry.get("tags", [])):
+        logger.error(f"Vault entry '{username}:{entry_id}' has a tag that is not encrypted.")
+        return False
 
     return True

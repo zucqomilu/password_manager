@@ -266,6 +266,27 @@ def test_validate_vault_accepts_format_2_and_old_format_users_side_by_side(valid
     assert validate_vault({"alice": alice, "bob": valid_vault["alice"]}) is True
 
 
+# --- A format-2 entry must keep its label and tags encrypted ---
+# The point of format 2 is that no label or tag is in plain text, so a file that has one (a hand edit, a bug, an
+# entry without a label) is refused rather than loaded. "work" is itself valid base64, so the check is for a Fernet
+# token, not for base64. The log names the entry's id, never what the label or tag says.
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [
+    {"label": None},
+    {"label": "github"},
+    {"tags": ["work"]},
+], ids=["no label", "plain-text label", "plain-text tag"])
+def test_validate_vault_refuses_a_format_2_entry_without_a_label_token_or_with_plain_text_tags(
+        caplog, valid_vault, fernet, change):
+    alice = seal_entries(valid_vault["alice"], {}, fernet)
+    [(entry_id, entry), *_] = alice["entries"].items()
+    changed = {field: value for field, value in {**entry, **change}.items() if value is not None}
+
+    assert validate_vault({"alice": {**alice, "entries": {**alice["entries"], entry_id: changed}}}) is False
+    assert f"Vault entry 'alice:{entry_id}'" in caplog.text
+    assert not [word for word in ("github", "work") if word in caplog.text]
+
+
 # --- Multiple users, one invalid ---
 @pytest.mark.unit
 def test_validate_vault_multiple_users_one_invalid(caplog, valid_vault_multiple_users):
