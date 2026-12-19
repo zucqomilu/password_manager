@@ -287,6 +287,22 @@ def test_validate_vault_refuses_a_format_2_entry_without_a_label_token_or_with_p
     assert not [word for word in ("github", "work") if word in caplog.text]
 
 
+# --- A format-2 user has exactly its format and its entries ---
+# Anything else is damage, refused at load rather than half read: a format of 2.0 is not format 2, an entries that is
+# not a dict must give False instead of crashing the load, and a field next to the two would be dropped by the next
+# save without anyone seeing it.
+@pytest.mark.unit
+@pytest.mark.parametrize("user", [
+    {"format": 2.0, "entries": {}},
+    {"format": 2, "entries": []},
+    {"format": 2, "entries": "github"},
+    {"format": 2, "entries": {}, "note": "left over"},
+], ids=["format 2.0", "entries a list", "entries a string", "another field"])
+def test_validate_vault_refuses_a_format_2_user_with_a_bad_format_entries_or_other_fields(caplog, user):
+    assert validate_vault({"alice": user}) is False
+    assert "'alice'" in caplog.text or "'alice:" in caplog.text
+
+
 # --- Multiple users, one invalid ---
 @pytest.mark.unit
 def test_validate_vault_multiple_users_one_invalid(caplog, valid_vault_multiple_users):

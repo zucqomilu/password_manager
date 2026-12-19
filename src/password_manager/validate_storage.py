@@ -16,6 +16,9 @@ WRAPPED_KEY_LENGTH = 72
 
 DECODED_LENGTH_MIN = 16
 
+# A format-2 user, as seal_entries() writes it
+FORMAT_2_USER_KEYS = {"format", "entries"}
+
 EXPECTED_LENGTHS = {
     "auth_salt": 16,
     "enc_salt": 16,
@@ -127,11 +130,10 @@ def validate_vault(data) -> bool:
             logger.error(f"Vault entry for user '{username}' must be a dict, got {type(labels).__name__}.")
             return False
 
-        # A format-2 user (pm encrypt-labels) keeps its entries under random ids; "format" being the number 2 tells
+        # A format-2 user (pm encrypt-labels) keeps its entries under random ids; "format" being the integer 2 tells
         # it apart, as an old-format label called "format" always holds a dict. Messages name the id, never a label.
-        if labels.get("format") == 2:
-            if not all(validate_format_2_entry(username, entry_id, entry)
-                       for entry_id, entry in labels["entries"].items()):
+        if is_format_2_record(labels):
+            if not validate_format_2_user(username, labels):
                 return False
         elif not all(validate_entry(username, label, entry) for label, entry in labels.items()):
             return False
@@ -163,6 +165,24 @@ def validate_entry(username, label, entry) -> bool:
             return False
 
     return True
+
+# Exactly the integer 2: 2.0 compares equal to 2 in Python but is not what seal_entries() writes, so such
+# a record goes to the old-format checks, which refuse it.
+def is_format_2_record(labels):
+    return type(labels.get("format")) is int and labels["format"] == 2
+
+# A format-2 user has exactly its format and its entries: a field next to them would be dropped by the next save, and
+# entries that are not a dict must give False rather than crash the load.
+def validate_format_2_user(username, user) -> bool:
+    if set(user.keys()) != FORMAT_2_USER_KEYS:
+        logger.error(f"User '{username}' format-2 record must have exactly the fields: {', '.join(sorted(FORMAT_2_USER_KEYS))}.")
+        return False
+
+    if not isinstance(user["entries"], dict):
+        logger.error(f"User '{username}' field 'entries' must be a dict, got {type(user['entries']).__name__}.")
+        return False
+
+    return all(validate_format_2_entry(username, entry_id, entry) for entry_id, entry in user["entries"].items())
 
 # A format-2 entry keeps its label and every tag as Fernet tokens; one left in plain text is refused. The message
 # names the entry's random id, never the label or tag.
