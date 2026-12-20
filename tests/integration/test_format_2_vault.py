@@ -99,3 +99,22 @@ def test_overwriting_a_password_keeps_the_old_one_as_an_encrypted_version_entry(
     assert fernet.decrypt(entries["github__v1"]["login"].encode()) == b"alice@example.com"
     assert not [name for name in ("github", "github__v1", "bank") if f'"{name}"' in text]
     assert [path.name for path in Path(get_vault()).parent.iterdir() if path.name.startswith("vault_backup_")]
+
+
+# The tags are tokens in the file, so pm list --tag filters on the opened entries, never on the stored tokens: a
+# token is different each time a tag is sealed, so filtering on tokens would find nothing. github has work and code,
+# bank has none; an unknown tag is reported as today.
+@pytest.mark.integration
+def test_list_tag_filters_a_format_2_vault(set_test_env, monkeypatch, capsys):
+    build_format_2_vault(monkeypatch)
+    capsys.readouterr()
+
+    main(["list", "--tag", "work"])
+    main(["list", "--tag", "work", "code"])
+    main(["list", "--tag", "home"])
+
+    assert capsys.readouterr().out.splitlines() == [
+        "Stored labels:", "- github (with login)",
+        "Stored labels:", "- github (with login)",
+        "Stored labels:", "No passwords found with tag 'home'.",
+    ]
