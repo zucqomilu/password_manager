@@ -6,7 +6,7 @@ from cryptography.fernet import InvalidToken
 from .logger import logger
 from .memory import harden_process
 from .user import register_user, authenticate_user
-from .core import save_password, get_password, list_labels, generate_password, remove_tags, verify_vault, delete_label, is_versioned_backup
+from .core import save_password, get_password, list_labels, generate_password, remove_tags, verify_vault, delete_label, is_versioned_backup, load_user_vault
 from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
@@ -239,11 +239,14 @@ def run_command(parser, args, username, fernet):
                   "Install pm with its kdbx extra, or under pipx run: "
                   "pipx inject password_manager pykeepass==4.2.0")
             return
-        # Loaded before the prompts, so an unreadable vault or an unreachable database is reported first
-        vault = get_storage().load_vault()
-        if vault is None:
+        # Loaded before the prompts, so an unreadable vault or an unreachable database is reported first. A format-2
+        # user is opened here (labels and tags decrypted in memory only), so the file gets plain titles and tags; one
+        # whose labels do not open counts as unreadable and nothing is written.
+        loaded = load_user_vault(get_storage(), username, fernet)
+        if loaded is None:
             print("Failed to load password vault. The vault may be corrupted or unreadable. Nothing was exported.")
             return
+        vault = loaded[1]
         # Versions are never exported, so a user with nothing else (or nothing at all) would get an empty file, written
         # over any good export already there
         if all(is_versioned_backup(label) for label in vault.get(username, {})):

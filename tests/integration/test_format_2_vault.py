@@ -1,10 +1,12 @@
 import builtins
+import getpass
 import json
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
+from pykeepass import PyKeePass
 
 from password_manager import storage
 from password_manager.cli import main
@@ -223,3 +225,21 @@ def test_login_after_an_interrupted_rotate_key_of_a_format_2_user_finishes_the_r
     assert capsys.readouterr().out.splitlines()[-3:] == [
         "Password: test-only-pass-1", "Stored labels:", "- github (with login)"]
     assert ("pending_wrapped_key" not in storage.load_users()["alice"]) == finished
+
+
+# pm export-kdbx gives the phone plain titles and tags, so a format-2 user's entries are opened first: the KeePass
+# file holds github and bank with their logins, passwords and tags, as for an old-format user. Only the export
+# password opens it.
+@pytest.mark.integration
+def test_export_kdbx_exports_a_format_2_vault(set_test_env, monkeypatch, tmp_path):
+    build_format_2_vault(monkeypatch)
+    monkeypatch.setattr(getpass, "getpass", lambda prompt: "made-up-export-pass")
+    path = tmp_path / "alice.kdbx"
+
+    main(["export-kdbx", str(path)])
+
+    database = PyKeePass(str(path), password="made-up-export-pass")
+    assert sorted((entry.title, entry.username, entry.password, entry.tags) for entry in database.entries) == [
+        ("bank", None, "test-only-pass-2", []),
+        ("github", "alice@example.com", "test-only-pass-1", ["work", "code"]),
+    ]
