@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from password_manager import storage
 from password_manager.cli import main
@@ -155,3 +155,28 @@ def test_verify_names_format_2_entries_that_decrypt_to_the_same_label(set_test_e
 
     assert capsys.readouterr().out == (
         f"1 entries OK\nSame label in more than one entry: github (entry {ids[0]}, entry {ids[1]})\n")
+
+
+# pm rotate-key moves every token of a format-2 user to the new data key: labels and tags as well as passwords and
+# logins, or the next command could not open the vault. The entries keep their ids, the old key opens nothing any
+# more, no name is in plain text, and pm list works at once with the new key the agent was given.
+@pytest.mark.integration
+def test_rotate_key_reencrypts_labels_and_tags_of_a_format_2_user(set_test_env, monkeypatch, capsys):
+    old = build_format_2_vault(monkeypatch)
+    ids = set(storage.load_vault()["alice"]["entries"])
+
+    main(["rotate-key", "--password", "alice_wonderland"])
+    capsys.readouterr()
+    main(["list"])
+
+    new = Fernet(authenticate_user("alice", "alice_wonderland"))
+    text = open(get_vault()).read()
+    alice = json.loads(text)["alice"]
+    assert set(alice["entries"]) == ids
+    assert {label: (new.decrypt(entry["password"].encode()), entry["tags"])
+            for label, entry in open_entries(alice, new).items()} == {
+        "github": (b"test-only-pass-1", ["work", "code"]), "bank": (b"test-only-pass-2", [])}
+    with pytest.raises(InvalidToken):
+        open_entries(alice, old)
+    assert not [name for name in ("github", "bank", "work", "code") if f'"{name}"' in text]
+    assert capsys.readouterr().out.splitlines() == ["Stored labels:", "- github (with login)", "- bank"]
