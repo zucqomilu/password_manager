@@ -118,3 +118,21 @@ def test_list_tag_filters_a_format_2_vault(set_test_env, monkeypatch, capsys):
         "Stored labels:", "- github (with login)",
         "Stored labels:", "No passwords found with tag 'home'.",
     ]
+
+
+# pm verify is the way to find which entry is damaged once a command says the vault cannot be read. An entry whose
+# label does not decrypt has no name to show, so verify names it by its id, the one thing the file says about it;
+# the other entries are still checked and counted.
+@pytest.mark.integration
+def test_verify_names_a_format_2_entry_whose_label_does_not_decrypt(set_test_env, monkeypatch, capsys):
+    build_format_2_vault(monkeypatch)
+    vault = storage.load_vault()
+    [entry_id, *_] = vault["alice"]["entries"]
+    foreign = Fernet(Fernet.generate_key()).encrypt(b"github").decode()
+    storage.save_vault({"alice": {**vault["alice"], "entries": {
+        **vault["alice"]["entries"], entry_id: {**vault["alice"]["entries"][entry_id], "label": foreign}}}})
+    capsys.readouterr()
+
+    main(["verify"])
+
+    assert capsys.readouterr().out == f"1 entries OK\nLabel or tags failed to decrypt: entry {entry_id}\n"

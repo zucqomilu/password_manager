@@ -165,6 +165,9 @@ def print_decrypt_failures(result):
         print(f"Password failed to decrypt: {label}")
     for label in result["bad_login"]:
         print(f"Login failed to decrypt: {label}")
+    # A format-2 entry whose label or a tag does not decrypt is named by its random id, which says nothing about it
+    for entry_id in result["bad_label"]:
+        print(f"Label or tags failed to decrypt: entry {entry_id}")
 
 def run_command(parser, args, username, fernet):
     if args.command == 'generate':

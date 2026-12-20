@@ -810,7 +810,7 @@ def test_verify_vault_reads_through_the_storage_functions_it_is_given(fernet, va
     valid_vault["alice"]["gitlab"] = {"password": Fernet(Fernet.generate_key()).encrypt(b"test-only-pass-1").decode()}
     storage = Storage(load_vault=Mock(return_value=valid_vault), save_vault=Mock(), backup_vault=Mock())
     with patch("password_manager.core.load_vault") as json_load:
-        assert verify_vault("alice", fernet, storage=storage) == {"ok": 3, "bad_password": ["gitlab"], "bad_login": []}
+        assert verify_vault("alice", fernet, storage=storage) == {"ok": 3, "bad_password": ["gitlab"], "bad_login": [], "bad_label": []}
     json_load.assert_not_called()
 
 @pytest.mark.unit
@@ -824,7 +824,7 @@ def test_verify_vault_reports_labels_whose_password_fails_to_decrypt(fernet, val
 def test_verify_vault_reports_labels_whose_login_fails_to_decrypt(fernet, valid_vault):
     valid_vault["alice"]["github"]["login"] = Fernet(Fernet.generate_key()).encrypt(b"alice@example.com").decode()
     with patch("password_manager.core.load_vault", return_value=valid_vault):
-        assert verify_vault("alice", fernet) == {"ok": 2, "bad_password": [], "bad_login": ["github"]}
+        assert verify_vault("alice", fernet) == {"ok": 2, "bad_password": [], "bad_login": ["github"], "bad_label": []}
 
 
 @pytest.mark.unit

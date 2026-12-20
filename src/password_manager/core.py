@@ -5,7 +5,7 @@ import pyperclip
 from cryptography.fernet import InvalidToken
 from .clipboard import start_clearer
 from .constants import clipboard_timeout
-from .entries import is_format_2, open_entries, seal_entries
+from .entries import is_format_2, open_entries, open_entry, seal_entries
 from .logger import logger
 from .storage import Storage, load_vault, backup_vault, save_vault
 
@@ -251,15 +251,33 @@ def decrypts(fernet, token):
         return False
 
 
-# Check every entry, versioned backups included, without ever returning or logging a decrypted value
+# Check every entry, versioned backups included, without ever returning or logging a decrypted password or login.
+# A format-2 user is opened entry by entry, not through open_entries(), which would refuse the whole user: an entry
+# whose label or a tag does not decrypt has no name to give, so it is reported by its random id in bad_label.
 def verify_vault(username, fernet, storage=None):
     vault = (storage or json_storage()).load_vault()
     if vault is None:
         return None
-    entries = vault.get(username, {})
+    user = vault.get(username, {})
+    entries, bad_label = opened_each(user["entries"], fernet) if is_format_2(user) else (user, [])
     bad_password = [label for label, entry in entries.items() if not decrypts(fernet, entry["password"])]
     bad_login = [label for label, entry in entries.items() if "login" in entry and not decrypts(fernet, entry["login"])]
-    return {"ok": len(entries.keys() - {*bad_password, *bad_login}), "bad_password": bad_password, "bad_login": bad_login}
+    return {"ok": len(entries.keys() - {*bad_password, *bad_login}), "bad_password": bad_password, "bad_login": bad_login,
+            "bad_label": bad_label}
+
+
+# A format-2 user's entries by plain label, and the ids of those whose label or a tag does not decrypt
+def opened_each(sealed, fernet):
+    opened = {entry_id: opened_or_none(entry, fernet) for entry_id, entry in sealed.items()}
+    return (dict(pair for pair in opened.values() if pair is not None),
+            [entry_id for entry_id, pair in opened.items() if pair is None])
+
+
+def opened_or_none(entry, fernet):
+    try:
+        return open_entry(entry, fernet)
+    except InvalidToken:
+        return None
 
 
 # fernet is needed only for a format-2 user, whose labels and tags must be decrypted and sealed again
