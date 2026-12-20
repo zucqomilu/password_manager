@@ -5,6 +5,7 @@ import pyperclip
 from cryptography.fernet import InvalidToken
 from .clipboard import start_clearer
 from .constants import clipboard_timeout
+from .entries import is_format_2, open_entries, seal_entries
 from .logger import logger
 from .storage import Storage, load_vault, backup_vault, save_vault
 
@@ -23,16 +24,41 @@ def json_storage():
     return Storage(load_vault=load_vault, save_vault=save_vault, backup_vault=backup_vault)
 
 
+# The vault as stored and the vault the commands work on: the user's entries keyed by plain label. A format-2 user
+# (labels and tags encrypted) is opened in memory only; an old-format vault comes back as the very same object, so
+# commands on it behave exactly as before. None when the vault cannot be read, or when the user's labels or tags do
+# not decrypt or two of them are the same label: nothing is written then. SessionLocked is not caught here, so it
+# still reaches main() and asks for a login. No label, tag or token is logged.
+def load_user_vault(store, username, fernet):
+    stored = store.load_vault()
+    if stored is None:
+        return None
+    try:
+        return stored, ({**stored, username: open_entries(stored[username], fernet)}
+                        if is_format_2(stored.get(username, {})) else stored)
+    except (InvalidToken, ValueError):
+        logger.error("Vault entries could not be opened: a label or tag does not decrypt, or two labels are the same.")
+        return None
+
+
+# The vault to write back: a user who was format 2 when loaded is sealed again (unchanged entries keep their ids and
+# tokens), so no label or tag reaches the storage in plain text; anyone else is written as they are.
+def sealed_vault(stored, vault, username, fernet):
+    return ({**vault, username: seal_entries(vault[username], stored[username]["entries"], fernet)}
+            if is_format_2(stored.get(username, {})) else vault)
+
+
 def save_password(username, label, fernet, password=None, login=None, tags=None, storage=None):
     logger.info(f"Attempting to save password for '{label}'.")
 
     store = storage or json_storage()
-    vault = store.load_vault()
-    if vault is None:
+    loaded = load_user_vault(store, username, fernet)
+    if loaded is None:
         print("Failed to load password vault. The vault may be corrupted or unreadable.")
         logger.error("Vault loading failed: returned None.")
         return
-    
+    stored, vault = loaded
+
     if username not in vault:
         vault[username] = {}
         
@@ -87,7 +113,7 @@ def save_password(username, label, fernet, password=None, login=None, tags=None,
                 existing_entry["tags"].append(tag)
 
     vault_data[label] = existing_entry
-    store.save_vault(vault)
+    store.save_vault(sealed_vault(stored, vault, username, fernet))
     
     logger.info(f"Credentials saved for '{label}'.")
     print(f"Saved credentials for '{label}'.")
@@ -111,13 +137,13 @@ def copy_to_clipboard(label, password):
 def get_password(username, label, fernet, show=False, storage=None):
     logger.info(f"Attempting to retrieve password for '{label}'.")
     
-    vault = (storage or json_storage()).load_vault()
-    if vault is None:
+    loaded = load_user_vault(storage or json_storage(), username, fernet)
+    if loaded is None:
         print("Failed to load password vault. The vault may be corrupted or unreadable.")
         logger.error("Vault loading failed: returned None.")
         return
-    
-    vault_data = vault.get(username, {})
+
+    vault_data = loaded[1].get(username, {})
     entry = vault_data.get(label)
     
     if entry:
@@ -143,13 +169,13 @@ def get_password(username, label, fernet, show=False, storage=None):
 def list_labels(username, fernet, tags=None, storage=None):
     logger.info("Listing all stored password labels.")
     
-    vault = (storage or json_storage()).load_vault()
-    if vault is None:
+    loaded = load_user_vault(storage or json_storage(), username, fernet)
+    if loaded is None:
         print("Failed to load password vault. The vault may be corrupted or unreadable.")
         logger.error("Vault loading failed: returned None.")
         return
-    
-    vault_user = vault.get(username, {})
+
+    vault_user = loaded[1].get(username, {})
     if not vault_user:
         logger.warning("No passwords found for this user.")
         print("No passwords found for this user.")
@@ -183,14 +209,16 @@ def list_labels(username, fernet, tags=None, storage=None):
             print(f"No passwords found with tags: {', '.join(tags)}.")
 
 
-def remove_tags(username, label, tags, storage=None):
+# fernet is needed only for a format-2 user, whose labels and tags must be decrypted and sealed again
+def remove_tags(username, label, tags, storage=None, fernet=None):
     store = storage or json_storage()
-    vault = store.load_vault()
+    loaded = load_user_vault(store, username, fernet)
 
-    if vault is None:
+    if loaded is None:
         print("Failed to load password vault. The vault may be corrupted or unreadable.")
         logger.error("Vault loading failed: returned None.")
         return
+    stored, vault = loaded
 
     if label not in vault[username]:
         print(f"Password label '{label}' not found.")
@@ -212,7 +240,7 @@ def remove_tags(username, label, tags, storage=None):
     if not existing_tags:
         entry.pop("tags", None)
 
-    store.save_vault(vault)
+    store.save_vault(sealed_vault(stored, vault, username, fernet))
 
 
 def decrypts(fernet, token):
@@ -234,13 +262,15 @@ def verify_vault(username, fernet, storage=None):
     return {"ok": len(entries.keys() - {*bad_password, *bad_login}), "bad_password": bad_password, "bad_login": bad_login}
 
 
-def delete_label(username, label, storage=None):
+# fernet is needed only for a format-2 user, whose labels and tags must be decrypted and sealed again
+def delete_label(username, label, storage=None, fernet=None):
     store = storage or json_storage()
-    vault = store.load_vault()
-    if vault is None:
+    loaded = load_user_vault(store, username, fernet)
+    if loaded is None:
         print("Failed to load password vault. The vault may be corrupted or unreadable.")
         logger.error("Vault loading failed: returned None.")
         return
+    stored, vault = loaded
     if label not in vault.get(username, {}):
         print(f"Password label '{label}' not found.")
         return
@@ -248,4 +278,5 @@ def delete_label(username, label, storage=None):
         print("Operation cancelled.")
         return
     store.backup_vault()
-    store.save_vault({**vault, username: {name: entry for name, entry in vault[username].items() if name != label}})
+    store.save_vault(sealed_vault(stored, {**vault, username: {name: entry for name, entry in vault[username].items()
+                                                                if name != label}}, username, fernet))

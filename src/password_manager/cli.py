@@ -181,9 +181,9 @@ def run_command(parser, args, username, fernet):
     elif args.command == 'get':
         get_password(username, args.label, fernet, show=args.show, storage=get_storage())
     elif args.command == 'remove':
-        remove_tags(username, args.label, tags=args.tags, storage=get_storage())
+        remove_tags(username, args.label, tags=args.tags, storage=get_storage(), fernet=fernet)
     elif args.command == 'delete':
-        delete_label(username, args.label, storage=get_storage())
+        delete_label(username, args.label, storage=get_storage(), fernet=fernet)
     elif args.command == 'list':
         list_labels(username, fernet, tags=args.tags, storage=get_storage())
     elif args.command == 'verify':

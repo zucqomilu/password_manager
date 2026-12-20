@@ -1,0 +1,54 @@
+import builtins
+import json
+
+import pytest
+from cryptography.fernet import Fernet
+
+from password_manager import storage
+from password_manager.cli import main
+from password_manager.constants import get_vault
+from password_manager.entries import open_entries, seal_entries
+from password_manager.user import authenticate_user
+
+
+# alice, registered and logged in through the CLI on the JSON backend, with github (login and tags) and bank, then
+# converted to format 2 the way pm encrypt-labels will: her entries sealed under her own data key and written back.
+# The passwords are test placeholders.
+def build_format_2_vault(monkeypatch):
+    monkeypatch.setattr(builtins, "input", lambda prompt: "y")
+    main(["register", "--username", "alice", "--password", "alice_wonderland"])
+    main(["login", "--username", "alice", "--password", "alice_wonderland"])
+    main(["set", "github", "--password", "test-only-pass-1", "--login", "alice@example.com",
+          "--tag", "work", "--tag", "code"])
+    main(["set", "bank", "--password", "test-only-pass-2"])
+    fernet = Fernet(authenticate_user("alice", "alice_wonderland"))
+    storage.save_vault({"alice": seal_entries(storage.load_vault()["alice"], {}, fernet)})
+    return fernet
+
+
+# Every command reads a format-2 user through open_entries() and writes it back through seal_entries(), so it sees
+# plain labels and tags as today, while vault.json never holds one: after a get, a list, a set of a new entry, a
+# remove of a tag and a delete, alice is still format 2 and no label or tag is anywhere in the file.
+@pytest.mark.integration
+def test_set_get_list_remove_and_delete_work_on_a_format_2_vault_and_leave_no_label_or_tag_in_plain_text(
+        set_test_env, monkeypatch, capsys):
+    fernet = build_format_2_vault(monkeypatch)
+    capsys.readouterr()
+
+    main(["get", "github", "--show"])
+    main(["list"])
+    main(["set", "mail", "--password", "test-only-pass-3", "--tag", "home"])
+    main(["remove", "github", "--tag", "code"])
+    main(["delete", "bank"])
+    main(["list"])
+
+    output = capsys.readouterr().out
+    assert "Password: test-only-pass-1" in output
+    assert "- bank" in output
+    assert output.rsplit("Stored labels:", 1)[1].strip().splitlines() == ["- github (with login)", "- mail"]
+    text = open(get_vault()).read()
+    alice = json.loads(text)["alice"]
+    assert alice["format"] == 2
+    assert {label: entry["tags"] for label, entry in open_entries(alice, fernet).items()} == {
+        "github": ["work"], "mail": ["home"]}
+    assert not [name for name in ("github", "bank", "mail", "work", "code", "home") if f'"{name}"' in text]

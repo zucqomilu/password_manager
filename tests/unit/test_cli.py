@@ -201,6 +201,7 @@ def test_remove_command_with_tag():
             'github',
             tags=['development'],
             storage=ANY,
+            fernet=b'fernet',
         )
 
 
@@ -218,6 +219,7 @@ def test_remove_command_with_multiple_tags():
             'github',
             tags=['development', 'work'],
             storage=ANY,
+            fernet=b'fernet',
         )
 
 
@@ -247,7 +249,7 @@ def test_delete_command_calls_delete_label_for_given_label():
     with patch('password_manager.cli.load_session', return_value=('testuser', b'fernet')), \
          patch('password_manager.cli.delete_label') as mock_delete_label:
         run_cli_with_args(['prog', 'delete', 'github'])
-        mock_delete_label.assert_called_once_with('testuser', 'github', storage=ANY)
+        mock_delete_label.assert_called_once_with('testuser', 'github', storage=ANY, fernet=b'fernet')
 
 
 @pytest.mark.unit
