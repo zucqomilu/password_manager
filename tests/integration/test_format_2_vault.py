@@ -81,3 +81,21 @@ def test_a_command_on_a_format_2_vault_whose_label_does_not_decrypt_says_the_vau
     assert "Failed to load password vault. The vault may be corrupted or unreadable." in capsys.readouterr().out
     assert open(get_vault(), "rb").read() == before
     assert sorted(path.name for path in Path(get_vault()).parent.iterdir()) == files
+
+
+# Overwriting a password keeps the old one as github__v1, as today, and backs the vault up first. In format 2 the
+# version is just another entry, so its label is a token too: neither "github__v1" nor any other name is in
+# vault.json, while opening the file gives the old password under github__v1 and the new one under github.
+@pytest.mark.integration
+def test_overwriting_a_password_keeps_the_old_one_as_an_encrypted_version_entry(set_test_env, monkeypatch):
+    fernet = build_format_2_vault(monkeypatch)
+
+    main(["set", "github", "--password", "test-only-pass-4"])
+
+    text = open(get_vault()).read()
+    entries = open_entries(json.loads(text)["alice"], fernet)
+    assert {label: fernet.decrypt(entry["password"].encode()) for label, entry in entries.items()} == {
+        "github": b"test-only-pass-4", "github__v1": b"test-only-pass-1", "bank": b"test-only-pass-2"}
+    assert fernet.decrypt(entries["github__v1"]["login"].encode()) == b"alice@example.com"
+    assert not [name for name in ("github", "github__v1", "bank") if f'"{name}"' in text]
+    assert [path.name for path in Path(get_vault()).parent.iterdir() if path.name.startswith("vault_backup_")]
