@@ -1,6 +1,7 @@
 import builtins
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
@@ -9,6 +10,7 @@ from password_manager import storage
 from password_manager.cli import main
 from password_manager.constants import get_vault
 from password_manager.entries import open_entries, seal_entries
+from password_manager.rotation import rotate_data_key
 from password_manager.user import authenticate_user
 
 
@@ -180,3 +182,44 @@ def test_rotate_key_reencrypts_labels_and_tags_of_a_format_2_user(set_test_env, 
         open_entries(alice, old)
     assert not [name for name in ("github", "bank", "work", "code") if f'"{name}"' in text]
     assert capsys.readouterr().out.splitlines() == ["Stored labels:", "- github (with login)", "- bank"]
+
+
+class Interrupted(Exception):
+    pass
+
+
+# A crash during pm rotate-key of a format-2 user, at either point where users.json holds both keys: before the vault
+# is saved under the new key, or after it but before users.json keeps only the new key. Login must still work (the
+# vault being format 2 must never lock alice out) and give a key that opens her labels and passwords; the rotation is
+# finished only when the vault is under the new key, else the pending key stays for a later login or rotation.
+@pytest.mark.integration
+@pytest.mark.parametrize("crash_at, finished", [("vault save", False), ("final users.json save", True)])
+def test_login_after_an_interrupted_rotate_key_of_a_format_2_user_finishes_the_rotation_with_the_pending_key(
+        set_test_env, monkeypatch, capsys, crash_at, finished):
+    build_format_2_vault(monkeypatch)
+    real_save_users, real_save_vault = storage.save_users, storage.save_vault
+    saves = []
+
+    def save_users(users):
+        saves.append(users)
+        if crash_at == "final users.json save" and len(saves) == 2:
+            raise Interrupted()
+        real_save_users(users)
+
+    def save_vault(vault):
+        if crash_at == "vault save":
+            raise Interrupted()
+        real_save_vault(vault)
+
+    with patch("password_manager.rotation.save_users", save_users), patch.object(storage, "save_vault", save_vault), \
+         pytest.raises(Interrupted):
+        rotate_data_key("alice", "alice_wonderland")
+
+    main(["login", "--username", "alice", "--password", "alice_wonderland"])
+    capsys.readouterr()
+    main(["get", "github", "--show"])
+    main(["list", "--tag", "work"])
+
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        "Password: test-only-pass-1", "Stored labels:", "- github (with login)"]
+    assert ("pending_wrapped_key" not in storage.load_users()["alice"]) == finished

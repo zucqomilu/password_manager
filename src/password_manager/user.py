@@ -3,6 +3,7 @@ import hmac
 from cryptography.fernet import Fernet, InvalidToken
 from .crypto import derive_key, generate_salt, unwrap_data_key, wrap_data_key
 from .constants import ARGON2_PARAMS
+from .entries import is_format_2
 from .storage import save_users, load_users, backup_users, get_storage
 from .logger import logger
 
@@ -87,12 +88,19 @@ def resolve_pending_key(username, users, password, data_key):
                                     "wrapped_key": users[username]["pending_wrapped_key"]}})
     return pending_key
 
-def decrypts_with(entries, key):
+# True when every token of the user decrypts with key: passwords and logins, and for a format-2 user every label and
+# tag as well, so a key that leaves any of them unreadable is never kept
+def decrypts_with(user, key):
     try:
-        return all(Fernet(key).decrypt(value.encode()) is not None for entry in entries.values()
-                   for field, value in entry.items() if field in ("password", "login"))
+        return all(Fernet(key).decrypt(token.encode()) is not None for token in user_tokens(user))
     except InvalidToken:
         return False
+
+def user_tokens(user):
+    return ([token for entry in user["entries"].values() for field, value in entry.items()
+             if field in ("password", "login", "label", "tags") for token in (value if field == "tags" else [value])]
+            if is_format_2(user) else
+            [value for entry in user.values() for field, value in entry.items() if field in ("password", "login")])
 
 # Wrap the v1 Fernet key (the key every vault entry is already encrypted with) in a v2 record,
 # so upgrading never re-encrypts the vault. Pure: the caller decides when to save.
