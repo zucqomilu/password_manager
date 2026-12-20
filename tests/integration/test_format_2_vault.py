@@ -1,5 +1,6 @@
 import builtins
 import json
+from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
@@ -52,3 +53,31 @@ def test_set_get_list_remove_and_delete_work_on_a_format_2_vault_and_leave_no_la
     assert {label: entry["tags"] for label, entry in open_entries(alice, fernet).items()} == {
         "github": ["work"], "mail": ["home"]}
     assert not [name for name in ("github", "bank", "mail", "work", "code", "home") if f'"{name}"' in text]
+
+
+# A label sealed under another key (a damaged file, say) must stop every command that writes before it writes:
+# carrying on would save the vault without that entry, or with it under a new id. The command says the vault cannot
+# be read, as for any unreadable vault, and vault.json stays byte for byte what it was, with no backup made.
+@pytest.mark.integration
+@pytest.mark.parametrize("command", [
+    ["set", "mail", "--password", "test-only-pass-3"],
+    ["remove", "github", "--tag", "code"],
+    ["delete", "github"],
+], ids=["set", "remove", "delete"])
+def test_a_command_on_a_format_2_vault_whose_label_does_not_decrypt_says_the_vault_is_unreadable_and_writes_nothing(
+        set_test_env, monkeypatch, capsys, command):
+    build_format_2_vault(monkeypatch)
+    vault = storage.load_vault()
+    [entry_id, *_] = vault["alice"]["entries"]
+    foreign = Fernet(Fernet.generate_key()).encrypt(b"bank").decode()
+    storage.save_vault({"alice": {**vault["alice"], "entries": {
+        **vault["alice"]["entries"], entry_id: {**vault["alice"]["entries"][entry_id], "label": foreign}}}})
+    before = open(get_vault(), "rb").read()
+    files = sorted(path.name for path in Path(get_vault()).parent.iterdir())
+    capsys.readouterr()
+
+    main(command)
+
+    assert "Failed to load password vault. The vault may be corrupted or unreadable." in capsys.readouterr().out
+    assert open(get_vault(), "rb").read() == before
+    assert sorted(path.name for path in Path(get_vault()).parent.iterdir()) == files
