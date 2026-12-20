@@ -168,6 +168,8 @@ def print_decrypt_failures(result):
     # A format-2 entry whose label or a tag does not decrypt is named by its random id, which says nothing about it
     for entry_id in result["bad_label"]:
         print(f"Label or tags failed to decrypt: entry {entry_id}")
+    for label, entry_ids in result["same_label"].items():
+        print(f"Same label in more than one entry: {label} ({', '.join(f'entry {entry_id}' for entry_id in entry_ids)})")
 
 def run_command(parser, args, username, fernet):
     if args.command == 'generate':

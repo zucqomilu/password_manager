@@ -136,3 +136,22 @@ def test_verify_names_a_format_2_entry_whose_label_does_not_decrypt(set_test_env
     main(["verify"])
 
     assert capsys.readouterr().out == f"1 entries OK\nLabel or tags failed to decrypt: entry {entry_id}\n"
+
+
+# Two entries that decrypt to the same label make every other command refuse the vault, so verify must say which:
+# it names the label (verify shows labels, in your own terminal) and the ids of the entries that share it, in the
+# file's order, and counts neither as OK, since only one of them can be the real github.
+@pytest.mark.integration
+def test_verify_names_format_2_entries_that_decrypt_to_the_same_label(set_test_env, monkeypatch, capsys):
+    fernet = build_format_2_vault(monkeypatch)
+    vault = storage.load_vault()
+    copy = seal_entries({"github": {"password": fernet.encrypt(b"test-only-pass-3").decode()}}, {}, fernet)["entries"]
+    storage.save_vault({"alice": {**vault["alice"], "entries": {**vault["alice"]["entries"], **copy}}})
+    ids = [entry_id for entry_id, entry in storage.load_vault()["alice"]["entries"].items()
+           if fernet.decrypt(entry["label"].encode()) == b"github"]
+    capsys.readouterr()
+
+    main(["verify"])
+
+    assert capsys.readouterr().out == (
+        f"1 entries OK\nSame label in more than one entry: github (entry {ids[0]}, entry {ids[1]})\n")

@@ -253,24 +253,29 @@ def decrypts(fernet, token):
 
 # Check every entry, versioned backups included, without ever returning or logging a decrypted password or login.
 # A format-2 user is opened entry by entry, not through open_entries(), which would refuse the whole user: an entry
-# whose label or a tag does not decrypt has no name to give, so it is reported by its random id in bad_label.
+# whose label or a tag does not decrypt has no name to give, so it is reported by its random id in bad_label, and
+# entries that share a label are reported in same_label (label: ids, in the file's order) and not counted as OK.
 def verify_vault(username, fernet, storage=None):
     vault = (storage or json_storage()).load_vault()
     if vault is None:
         return None
     user = vault.get(username, {})
-    entries, bad_label = opened_each(user["entries"], fernet) if is_format_2(user) else (user, [])
+    entries, bad_label, same_label = opened_each(user["entries"], fernet) if is_format_2(user) else (user, [], {})
     bad_password = [label for label, entry in entries.items() if not decrypts(fernet, entry["password"])]
     bad_login = [label for label, entry in entries.items() if "login" in entry and not decrypts(fernet, entry["login"])]
     return {"ok": len(entries.keys() - {*bad_password, *bad_login}), "bad_password": bad_password, "bad_login": bad_login,
-            "bad_label": bad_label}
+            "bad_label": bad_label, "same_label": same_label}
 
 
-# A format-2 user's entries by plain label, and the ids of those whose label or a tag does not decrypt
+# A format-2 user's entries by plain label, the ids of those whose label or a tag does not decrypt, and the ids of
+# entries that share a label (left out of the first, as neither can be told to be the real one)
 def opened_each(sealed, fernet):
     opened = {entry_id: opened_or_none(entry, fernet) for entry_id, entry in sealed.items()}
-    return (dict(pair for pair in opened.values() if pair is not None),
-            [entry_id for entry_id, pair in opened.items() if pair is None])
+    ids_by_label = {label: [entry_id for entry_id, pair in opened.items() if pair is not None and pair[0] == label]
+                    for label in dict.fromkeys(pair[0] for pair in opened.values() if pair is not None)}
+    return (dict(pair for pair in opened.values() if pair is not None and len(ids_by_label[pair[0]]) == 1),
+            [entry_id for entry_id, pair in opened.items() if pair is None],
+            {label: ids for label, ids in ids_by_label.items() if len(ids) > 1})
 
 
 def opened_or_none(entry, fernet):

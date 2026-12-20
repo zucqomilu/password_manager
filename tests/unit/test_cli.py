@@ -226,7 +226,7 @@ def test_remove_command_with_multiple_tags():
 @pytest.mark.unit
 def test_verify_command_prints_verification_summary(capsys):
     with patch('password_manager.cli.load_session', return_value=('testuser', b'fernet')), \
-         patch('password_manager.cli.verify_vault', return_value={"ok": 2, "bad_password": ["gitlab"], "bad_login": ["github"], "bad_label": []}) as mock_verify_vault:
+         patch('password_manager.cli.verify_vault', return_value={"ok": 2, "bad_password": ["gitlab"], "bad_login": ["github"], "bad_label": [], "same_label": {}}) as mock_verify_vault:
         run_cli_with_args(['prog', 'verify'])
         mock_verify_vault.assert_called_once_with('testuser', b'fernet', storage=ANY)
         assert capsys.readouterr().out == (
