@@ -310,8 +310,11 @@ def import_json(users, vault):
     user_rows = tuple(user_record_to_row(username, record) for username, record in users.items())
     rows = vault_to_rows(vault)
     with connect() as connection, connection.transaction():
+        # The format-2 tables too: a vault saved under PM_STORAGE=postgres has no users rows, and a format-2 user
+        # (even one with no entries yet) has rows only in format_2_users and sealed_entries
         if connection.execute("SELECT EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM entries) "
-                              "OR EXISTS (SELECT 1 FROM password_history)").fetchone()[0]:
+                              "OR EXISTS (SELECT 1 FROM password_history) OR EXISTS (SELECT 1 FROM format_2_users) "
+                              "OR EXISTS (SELECT 1 FROM sealed_entries)").fetchone()[0]:
             raise ValueError("The database already holds a vault; pm db import only fills an empty database")
         for row in user_rows:
             insert_user(connection, row)

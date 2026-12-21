@@ -252,6 +252,26 @@ def test_import_json_refuses_to_import_into_a_non_empty_database(postgres_databa
         assert fetch_user(connection, "bob") is None
 
 
+# Format 2 in Postgres: a database whose vault came from save_vault() (pm under PM_STORAGE=postgres) has no users
+# rows, and a format-2 user has no rows in entries or password_history either. The import is still refused, with
+# the database left as it was: for alice with sealed entries, and for carol, converted with no entries yet.
+@pytest.mark.integration
+@pytest.mark.parametrize("username, entries", [
+    ("alice", {"github": {"password": token("pw-1"), "tags": ["work"]}}),
+    ("carol", {}),
+])
+def test_import_json_refuses_a_database_that_holds_only_format_2_users(postgres_database, monkeypatch, make_v2_user,
+                                                                      username, entries):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    vault = {username: seal_entries(entries, {}, Fernet(Fernet.generate_key()))}
+    save_vault(vault)
+    with pytest.raises(ValueError, match=r"^The database already holds a vault; pm db import only fills an empty database$"):
+        import_json(make_v2_user("bob"), {"bob": {"bank": {"password": token("pw-2")}}})
+    assert load_vault() == vault
+    with connect() as connection:
+        assert fetch_user(connection, "bob") is None
+
+
 # The check pm db import runs before it reports success: every password and login of the logged-in user, kept
 # versions included, decrypted from both sides with the session cipher. A token re-encrypted from the same value still
 # counts as identical; a changed value or a missing label is reported by label, and no decrypted value is returned.
