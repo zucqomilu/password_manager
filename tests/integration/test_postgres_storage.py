@@ -15,6 +15,7 @@ from password_manager.postgres_storage import (
     load_vault, save_vault, upsert_entry, user_record_to_row, verify_import,
 )
 from password_manager.user import authenticate_user
+from password_manager.entries import seal_entries
 
 
 # A placeholder in the shape validate_vault() accepts for a Fernet token (url-safe base64); it encrypts nothing
@@ -125,6 +126,27 @@ def test_save_vault_stores_a_vault_that_load_vault_returns_unchanged(postgres_da
             "old-bank__v1": {"password": token("pw-30")},
         },
         "bob": {"bank": {"password": token("pw-40"), "login": token("login-3")}},
+    }
+    save_vault(vault)
+    assert load_vault() == vault
+
+
+# Format 2 in Postgres: save_vault() and load_vault() carry a format-2 user beside an old-format one. alice's entries
+# come back under the same ids with the very same tokens (label, password, login, tags in order, and a version, which
+# is an ordinary entry in format 2), carol stays format 2 with no entries yet, and bob keeps his old-format rows.
+@pytest.mark.integration
+def test_save_vault_and_load_vault_round_trip_a_format_2_user_and_an_old_format_user_together(postgres_database,
+                                                                                              monkeypatch):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    fernet = Fernet(Fernet.generate_key())
+    vault = {
+        "alice": seal_entries({
+            "github": {"password": token("pw-2"), "login": token("login-1"), "tags": ["work", "dev", "code"]},
+            "github__v1": {"password": token("pw-1"), "login": token("login-1")},
+            "mail": {"password": token("pw-3")},
+        }, {}, fernet),
+        "carol": {"format": 2, "entries": {}},
+        "bob": {"bank": {"password": token("pw-40"), "login": token("login-3"), "tags": ["money"]}},
     }
     save_vault(vault)
     assert load_vault() == vault
