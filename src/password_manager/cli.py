@@ -12,6 +12,7 @@ from .postgres_storage import DatabaseUnreachable, export_json, import_json, ver
 from .rotation import RotationAborted, rotate_data_key
 from .passwd import PasswordChangeAborted, change_master_password
 from .kdbx import export_kdbx
+from .entries import is_format_2, open_entries
 from .storage import get_storage, load_users, load_vault
 
 # Tab-completion for label arguments: label names are plain text in vault.json,
@@ -46,12 +47,16 @@ def import_to_postgres(username, fernet):
     except ValueError as e:
         print(f"Import failed: {e}")
         return
-    labels = [label for entries in vault.values() for label in entries]
+    # Format-2 entries are counted without decrypting: only the logged-in user's labels could be, so an entry and a
+    # kept version cannot be told apart for everyone
+    labels = [label for user in vault.values() if not is_format_2(user) for label in user]
     versions = sum(map(is_versioned_backup, labels))
-    print(f"Imported into Postgres: {len(users)} users, {len(labels) - versions} entries, {versions} kept versions")
+    encrypted = sum(len(user["entries"]) for user in vault.values() if is_format_2(user))
+    print(f"Imported into Postgres: {len(users)} users, {len(labels) - versions} entries, {versions} kept versions"
+          + (f", {encrypted} encrypted entries" if encrypted else ""))
     problems = verify_import(vault, username, fernet)
-    print(f"Verified {username}'s entries: {len(vault.get(username, {})) - len(problems)} "
-          f"of {len(vault.get(username, {}))} decrypt identically from Postgres")
+    checked = len(open_entries(vault.get(username, {}), fernet))
+    print(f"Verified {username}'s entries: {checked - len(problems)} of {checked} decrypt identically from Postgres")
     for label in problems:
         print(f"Differs in Postgres: {label}")
     if problems:

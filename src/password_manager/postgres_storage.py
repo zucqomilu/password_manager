@@ -5,7 +5,7 @@ from datetime import datetime
 # A module import: storage imports this module, so its names are only read when called
 from . import storage
 from .constants import get_database_url, get_vault
-from .entries import is_format_2
+from .entries import is_format_2, open_entries
 from .logger import logger
 from .validate_storage import validate_vault
 
@@ -320,10 +320,11 @@ def import_json(users, vault):
 
 # Labels of username whose password or login decrypts differently in the database, or that the database lacks.
 # Plaintext is compared in memory only, as pm get does; only labels are returned, never a decrypted value.
+# A format-2 user is opened on both sides first, so entries are matched by their decrypted labels, not by id.
 def verify_import(vault, username, cipher):
-    stored = load_vault().get(username, {})
+    stored = open_entries(load_vault().get(username, {}), cipher)
     return tuple(sorted(
-        label for label, entry in vault.get(username, {}).items()
+        label for label, entry in open_entries(vault.get(username, {}), cipher).items()
         if label not in stored or any(
             decrypt_field(cipher, entry.get(field)) != decrypt_field(cipher, stored[label].get(field))
             for field in ("password", "login"))
