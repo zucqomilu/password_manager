@@ -151,6 +151,21 @@ MIGRATIONS = (
             username text NOT NULL, label text NOT NULL, version integer NOT NULL CHECK (version > 0),
             password text NOT NULL, login text, PRIMARY KEY (username, label, version))""",
     )),
+    # Format-2 vaults: only the random id is in the clear; label, password, login and tags are Fernet tokens, so no
+    # plain label or tag ends up in a key or an index. The old tables and their rows are left as they are.
+    (2, (
+        # Marks a converted user, so one with no entries yet still loads as format 2
+        "CREATE TABLE format_2_users (username text PRIMARY KEY)",
+        # Versions are ordinary entries here: their label is a token like any other
+        """CREATE TABLE sealed_entries (
+            username text NOT NULL, id text NOT NULL, label text NOT NULL,
+            password text NOT NULL, login text, PRIMARY KEY (username, id))""",
+        # Every tag token differs, so duplicates cannot be refused here; they are dropped before sealing
+        """CREATE TABLE sealed_tags (
+            username text NOT NULL, id text NOT NULL, position integer NOT NULL, tag text NOT NULL,
+            PRIMARY KEY (username, id, position),
+            FOREIGN KEY (username, id) REFERENCES sealed_entries ON DELETE CASCADE)""",
+    )),
 )
 
 
