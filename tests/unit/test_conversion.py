@@ -76,3 +76,16 @@ def test_encrypt_labels_refuses_an_unreadable_vault_and_writes_nothing():
 
     storage.backup_vault.assert_not_called()
     storage.save_vault.assert_not_called()
+
+
+# A registered user who never saved a password has no key in the vault yet. Converting gives an empty format-2 user,
+# so the first entry they save is sealed from the start; bob is saved as he was
+@pytest.mark.unit
+def test_encrypt_labels_converts_a_user_with_no_entries_yet_to_an_empty_format_2_user():
+    bob = {"bank": {"password": "token-pw-9"}}
+    storage = Storage(load_vault=Mock(return_value={"bob": bob}), save_vault=Mock(),
+                      backup_vault=Mock(return_value="vault_backup.json"))
+
+    encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
+
+    storage.save_vault.assert_called_once_with({"alice": {"format": 2, "entries": {}}, "bob": bob})
