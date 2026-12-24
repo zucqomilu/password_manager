@@ -1,4 +1,4 @@
-from .entries import seal_entries
+from .entries import is_format_2, seal_entries
 
 
 # Raised before the step it guards; cli.py prints its message as it is
@@ -10,9 +10,12 @@ class ConversionAborted(Exception):
 # are encrypted; the password and login tokens are kept as they are, so no password is decrypted. Every other user
 # is saved exactly as loaded: this session has no key for them.
 #
-# The backup comes first: it is the only copy with the plain labels, so without one nothing is saved.
+# A user already in format 2 is refused before anything happens. The backup comes next: it is the only copy with the
+# plain labels, so without one nothing is saved.
 def encrypt_labels(username, fernet, storage):
     vault = storage.load_vault()
+    if is_format_2(vault[username]):
+        raise ConversionAborted(f"'{username}' is already converted; nothing was changed")
     if storage.backup_vault() is None:
         raise ConversionAborted("the vault could not be backed up; nothing was changed")
     storage.save_vault({**vault, username: seal_entries(vault[username], {}, fernet)})

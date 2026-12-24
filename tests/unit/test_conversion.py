@@ -4,7 +4,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from password_manager.conversion import ConversionAborted, encrypt_labels
-from password_manager.entries import open_entries
+from password_manager.entries import open_entries, seal_entries
 from password_manager.storage import Storage
 
 
@@ -45,4 +45,20 @@ def test_encrypt_labels_stops_and_writes_nothing_when_the_vault_cannot_be_backed
         encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
 
     storage.backup_vault.assert_called_once_with()
+    storage.save_vault.assert_not_called()
+
+
+# Sealing a format-2 user again would read its "format" and "entries" keys as labels, so a converted user is refused
+# before anything happens: no backup is made and nothing is saved
+@pytest.mark.unit
+def test_encrypt_labels_refuses_a_user_who_is_already_converted():
+    fernet = Fernet(Fernet.generate_key())
+    storage = Storage(load_vault=Mock(return_value={
+        "alice": seal_entries({"github": {"password": "token-pw-1"}}, {}, fernet)}),
+        save_vault=Mock(), backup_vault=Mock(return_value="vault_backup.json"))
+
+    with pytest.raises(ConversionAborted, match=r"^'alice' is already converted; nothing was changed$"):
+        encrypt_labels("alice", fernet, storage)
+
+    storage.backup_vault.assert_not_called()
     storage.save_vault.assert_not_called()
