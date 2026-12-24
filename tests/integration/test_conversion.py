@@ -1,10 +1,12 @@
 import builtins
+import json
 import os
 
+import psycopg
 import pytest
 from cryptography.fernet import Fernet
 
-from password_manager import storage
+from password_manager import postgres_storage, storage
 from password_manager.cli import main
 from password_manager.constants import get_vault
 from password_manager.conversion import ConversionAborted, encrypt_labels
@@ -114,3 +116,35 @@ def test_main_encrypt_labels_prints_encrypt_labels_refusal_and_writes_nothing(se
     assert capsys.readouterr().out == "Conversion aborted: 'alice' is already converted; nothing was changed\n"
     assert open(get_vault(), "rb").read() == before
     assert sorted(os.listdir(set_test_env)) == files
+
+
+# Under PM_STORAGE=postgres the database's vault is converted, after pm db import: alice reads back from Postgres in
+# format 2 with every entry as before, and her rows are gone from the old tables, so no plain label is left there;
+# save_vault() moves them in one transaction. The backup is a JSON copy of the database's vault, and vault.json
+# (frozen since the import) is byte for byte as it was.
+@pytest.mark.integration
+def test_main_encrypt_labels_under_pm_storage_postgres_converts_the_databases_vault_in_one_transaction(
+        set_test_env, postgres_database, monkeypatch, capsys):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    fernet = build_vault(monkeypatch)
+    main(["db", "import"])
+    monkeypatch.setenv("PM_STORAGE", "postgres")
+    entries = postgres_storage.load_vault()["alice"]
+    before = open(get_vault(), "rb").read()
+    capsys.readouterr()
+
+    main(["encrypt-labels"])
+
+    out = capsys.readouterr().out
+    assert out.endswith("Labels and tags encrypted. Backups and exports made before this still show them in plain text.\n")
+    assert open_entries(postgres_storage.load_vault()["alice"], fernet) == {
+        label: {**entry, "tags": entry.get("tags", [])} for label, entry in entries.items()}
+    with psycopg.connect(postgres_database) as connection:
+        old_rows = [connection.execute(f"SELECT count(*) FROM {table} WHERE username = 'alice'").fetchone()[0]
+                    for table in ("entries", "tags", "password_history")]
+        sealed = connection.execute("SELECT count(*) FROM sealed_entries WHERE username = 'alice'").fetchone()[0]
+    assert old_rows == [0, 0, 0]
+    assert sealed == 3
+    assert open(get_vault(), "rb").read() == before
+    backup = out.split("Created backup: ")[1].splitlines()[0]
+    assert json.loads(open(backup).read())["alice"] == entries
