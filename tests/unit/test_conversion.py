@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 from cryptography.fernet import Fernet
 
-from password_manager.conversion import encrypt_labels
+from password_manager.conversion import ConversionAborted, encrypt_labels
 from password_manager.entries import open_entries
 from password_manager.storage import Storage
 
@@ -32,3 +32,17 @@ def test_encrypt_labels_converts_the_logged_in_user_only_and_leaves_other_users_
         "github__v1": {"password": "token-pw-1", "login": "token-login-1", "tags": []},
     }
     assert saved["bob"] == bob
+
+
+# The backup is the way back to the plain labels, so no backup means no conversion: backup_vault() gives None when
+# there was nothing to copy or it failed, and encrypt_labels() stops before saving anything
+@pytest.mark.unit
+def test_encrypt_labels_stops_and_writes_nothing_when_the_vault_cannot_be_backed_up():
+    storage = Storage(load_vault=Mock(return_value={"alice": {"github": {"password": "token-pw-1"}}}),
+                      save_vault=Mock(), backup_vault=Mock(return_value=None))
+
+    with pytest.raises(ConversionAborted, match=r"^the vault could not be backed up; nothing was changed$"):
+        encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
+
+    storage.backup_vault.assert_called_once_with()
+    storage.save_vault.assert_not_called()
