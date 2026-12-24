@@ -98,3 +98,18 @@ def test_encrypt_labels_converts_a_user_with_no_entries_yet_to_an_empty_format_2
     encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
 
     storage.save_vault.assert_called_once_with({"alice": {"format": 2, "entries": {}}, "bob": bob})
+
+
+# "Nothing was changed" is only true when alice reads back as she was. Here the vault reads back with something else
+# for her (an empty format-2 user, as if another write got in between), so the message says so and names the backup
+# made just before the save, the copy with her entries and plain labels.
+@pytest.mark.unit
+def test_encrypt_labels_points_to_the_backup_when_the_vault_read_back_is_neither_the_old_one_nor_the_converted_one():
+    fernet = Fernet(Fernet.generate_key())
+    vault = {"alice": {"github": {"password": fernet.encrypt(b"test-only-1").decode()}}}
+    storage = Storage(load_vault=Mock(side_effect=[vault, {"alice": {"format": 2, "entries": {}}}]), save_vault=Mock(),
+                      backup_vault=Mock(return_value="/data/vault_backup_20261224_053000_000000.json"))
+
+    with pytest.raises(ConversionAborted, match=r"^the vault read back is neither the old one nor the converted one; "
+                                                r"restore it from /data/vault_backup_20261224_053000_000000\.json$"):
+        encrypt_labels("alice", fernet, storage)
