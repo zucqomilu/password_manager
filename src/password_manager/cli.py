@@ -10,6 +10,7 @@ from .core import save_password, get_password, list_labels, generate_password, r
 from .session import SessionLocked, load_session, save_session, clear_session
 from .postgres_storage import DatabaseUnreachable, export_json, import_json, verify_import
 from .rotation import RotationAborted, rotate_data_key
+from .conversion import encrypt_labels
 from .passwd import PasswordChangeAborted, change_master_password
 from .kdbx import export_kdbx
 from .entries import is_format_2, open_entries
@@ -130,6 +131,9 @@ def build_parser():
     rotate_parser = subparsers.add_parser('rotate-key', help='Encrypt every password under a new data key (asks for the master password)')
     rotate_parser.add_argument('--password', help='Master password (optional for scripting)').completer = no_completions
 
+    # === ENCRYPT LABELS ===
+    subparsers.add_parser('encrypt-labels', help='Encrypt the labels and tags of your entries (asks first; a backup is made)')
+
     # === PASSWD ===
     # No flag for the new password: it would stay in the shell history and in /proc/<pid>/cmdline, and a confirmation
     # means nothing without a prompt to mistype at
@@ -219,6 +223,13 @@ def run_command(parser, args, username, fernet):
             print_decrypt_failures(verify_vault(username, fernet, storage=get_storage()))
             return
         print("Data key rotated: every password and login is now encrypted under a new key.")
+    elif args.command == 'encrypt-labels':
+        # Only "y" goes on, as for pm delete; the session's key seals the labels, so no password is asked for
+        if input("Encrypt the labels and tags of your entries? A backup is made first. (y/N): ").strip().lower() != 'y':
+            print("Nothing was converted.")
+            return
+        encrypt_labels(username, fernet, get_storage())
+        print("Labels and tags encrypted. Backups and exports made before this still show them in plain text.")
     elif args.command == 'passwd':
         # Asked again even with a live session, as for rotate-key: the agent holds the data key, not the password.
         # A new password that differs from its confirmation is refused before any check, backup or write.

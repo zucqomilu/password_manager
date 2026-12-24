@@ -71,3 +71,29 @@ def test_encrypt_labels_reads_the_vault_back_and_every_entry_matches_or_reports_
     assert storage.load_vault()["alice"]["format"] == 2
     assert open_entries(storage.load_vault()["alice"], fernet) == {
         label: {**entry, "tags": entry.get("tags", [])} for label, entry in entries.items()}
+
+
+# pm encrypt-labels changes how the whole vault is stored, so it asks first and only "y" converts: on "n" vault.json
+# is byte for byte as it was and no backup is made. On "y" alice is converted and every entry opens as before.
+@pytest.mark.integration
+def test_main_encrypt_labels_asks_for_confirmation_and_converts_nothing_on_no(set_test_env, monkeypatch, capsys):
+    fernet = build_vault(monkeypatch)
+    entries = storage.load_vault()["alice"]
+    before = open(get_vault(), "rb").read()
+    files = sorted(os.listdir(set_test_env))
+    prompts = []
+    answers = iter(["n", "y"])
+    monkeypatch.setattr(builtins, "input", lambda prompt: prompts.append(prompt) or next(answers))
+    capsys.readouterr()
+
+    main(["encrypt-labels"])
+    assert capsys.readouterr().out == "Nothing was converted.\n"
+    assert open(get_vault(), "rb").read() == before
+    assert sorted(os.listdir(set_test_env)) == files
+
+    main(["encrypt-labels"])
+    assert capsys.readouterr().out.endswith(
+        "Labels and tags encrypted. Backups and exports made before this still show them in plain text.\n")
+    assert open_entries(storage.load_vault()["alice"], fernet) == {
+        label: {**entry, "tags": entry.get("tags", [])} for label, entry in entries.items()}
+    assert prompts == ["Encrypt the labels and tags of your entries? A backup is made first. (y/N): "] * 2

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-SUBCOMMANDS = ["register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "passwd", "export-kdbx", "db", "completion"]
+SUBCOMMANDS = ["register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "encrypt-labels", "passwd", "export-kdbx", "db", "completion"]
 
 
 @pytest.mark.integration
