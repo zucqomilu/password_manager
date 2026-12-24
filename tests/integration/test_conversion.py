@@ -97,3 +97,20 @@ def test_main_encrypt_labels_asks_for_confirmation_and_converts_nothing_on_no(se
     assert open_entries(storage.load_vault()["alice"], fernet) == {
         label: {**entry, "tags": entry.get("tags", [])} for label, entry in entries.items()}
     assert prompts == ["Encrypt the labels and tags of your entries? A backup is made first. (y/N): "] * 2
+
+
+# encrypt_labels()'s refusals are messages, not tracebacks. Run a second time, after alice was converted, the
+# refusal is printed as it is, and vault.json and the data dir (no new backup) are left exactly as they were.
+@pytest.mark.integration
+def test_main_encrypt_labels_prints_encrypt_labels_refusal_and_writes_nothing(set_test_env, monkeypatch, capsys):
+    fernet = build_vault(monkeypatch)
+    encrypt_labels("alice", fernet, storage.get_storage())
+    before = open(get_vault(), "rb").read()
+    files = sorted(os.listdir(set_test_env))
+    capsys.readouterr()
+
+    main(["encrypt-labels"])
+
+    assert capsys.readouterr().out == "Conversion aborted: 'alice' is already converted; nothing was changed\n"
+    assert open(get_vault(), "rb").read() == before
+    assert sorted(os.listdir(set_test_env)) == files
