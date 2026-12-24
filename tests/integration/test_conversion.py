@@ -8,6 +8,8 @@ from password_manager import storage
 from password_manager.cli import main
 from password_manager.constants import get_vault
 from password_manager.conversion import ConversionAborted, encrypt_labels
+from password_manager.entries import open_entries
+from password_manager.storage import Storage
 from password_manager.user import authenticate_user
 
 
@@ -47,3 +49,25 @@ def test_encrypt_labels_names_the_entries_that_do_not_decrypt_and_converts_nothi
 
     assert open(get_vault(), "rb").read() == before
     assert sorted(os.listdir(set_test_env)) == files
+
+
+# save_vault() returns silently when validation refuses a vault, so the conversion is read back before it counts.
+# First a save that writes nothing, as a refused one would: the read-back shows alice unconverted, which is reported,
+# and vault.json is byte for byte as it was. Then the real save: alice reads back in format 2, and every entry opens
+# to the same label, password and login tokens and tags as before.
+@pytest.mark.integration
+def test_encrypt_labels_reads_the_vault_back_and_every_entry_matches_or_reports_that_nothing_changed(set_test_env,
+                                                                                                    monkeypatch):
+    fernet = build_vault(monkeypatch)
+    entries = storage.load_vault()["alice"]
+    before = open(get_vault(), "rb").read()
+    refusing = Storage(load_vault=storage.load_vault, save_vault=lambda vault: None, backup_vault=storage.backup_vault)
+
+    with pytest.raises(ConversionAborted, match=r"^the vault did not take the conversion; nothing was changed$"):
+        encrypt_labels("alice", fernet, refusing)
+    assert open(get_vault(), "rb").read() == before
+
+    encrypt_labels("alice", fernet, storage.get_storage())
+    assert storage.load_vault()["alice"]["format"] == 2
+    assert open_entries(storage.load_vault()["alice"], fernet) == {
+        label: {**entry, "tags": entry.get("tags", [])} for label, entry in entries.items()}

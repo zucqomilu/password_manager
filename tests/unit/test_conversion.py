@@ -8,6 +8,13 @@ from password_manager.entries import open_entries, seal_entries
 from password_manager.storage import Storage
 
 
+# A vault in memory that reads back what was last saved, as both backends do, so the read-back sees the conversion
+def memory_storage(vault):
+    saved = []
+    return Storage(load_vault=Mock(side_effect=lambda: saved[-1] if saved else vault),
+                   save_vault=Mock(side_effect=saved.append), backup_vault=Mock(return_value="vault_backup.json"))
+
+
 # pm encrypt-labels converts only the logged-in user: alice's entries (a version included) are sealed with her key
 # and open back to the same labels, password and login tokens and tags, while bob, whose key alice's session does not
 # have, is saved exactly as he was. alice's tokens are of test placeholders under a throwaway key, as they must
@@ -17,13 +24,13 @@ def test_encrypt_labels_converts_the_logged_in_user_only_and_leaves_other_users_
     fernet = Fernet(Fernet.generate_key())
     pw_1, pw_2, login = (fernet.encrypt(value).decode() for value in (b"test-only-1", b"test-only-2", b"alice@example.com"))
     bob = {"bank": {"password": "token-pw-9", "tags": ["money"]}}
-    storage = Storage(load_vault=Mock(return_value={
+    storage = memory_storage({
         "alice": {
             "github": {"password": pw_2, "login": login, "tags": ["work", "code"]},
             "github__v1": {"password": pw_1, "login": login},
         },
         "bob": bob,
-    }), save_vault=Mock(), backup_vault=Mock(return_value="vault_backup.json"))
+    })
 
     encrypt_labels("alice", fernet, storage)
 
@@ -86,8 +93,7 @@ def test_encrypt_labels_refuses_an_unreadable_vault_and_writes_nothing():
 @pytest.mark.unit
 def test_encrypt_labels_converts_a_user_with_no_entries_yet_to_an_empty_format_2_user():
     bob = {"bank": {"password": "token-pw-9"}}
-    storage = Storage(load_vault=Mock(return_value={"bob": bob}), save_vault=Mock(),
-                      backup_vault=Mock(return_value="vault_backup.json"))
+    storage = memory_storage({"bob": bob})
 
     encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
 

@@ -14,7 +14,8 @@ class ConversionAborted(Exception):
 #
 # An unreadable vault, a user already in format 2 and entries whose password or login does not decrypt with this
 # key are refused before anything happens: sealing those labels would split the entries across two keys. The backup
-# comes next: it is the only copy with the plain labels, so without one nothing is saved.
+# comes next: it is the only copy with the plain labels, so without one nothing is saved. save_vault() returns silently
+# when validation refuses a vault, so the user is read back and must be exactly what was saved, token for token.
 def encrypt_labels(username, fernet, storage):
     vault = storage.load_vault()
     if vault is None:
@@ -28,4 +29,7 @@ def encrypt_labels(username, fernet, storage):
                                 "nothing was changed")
     if storage.backup_vault() is None:
         raise ConversionAborted("the vault could not be backed up; nothing was changed")
-    storage.save_vault({**vault, username: seal_entries(vault.get(username, {}), {}, fernet)})
+    sealed = seal_entries(vault.get(username, {}), {}, fernet)
+    storage.save_vault({**vault, username: sealed})
+    if (storage.load_vault() or {}).get(username) != sealed:
+        raise ConversionAborted("the vault did not take the conversion; nothing was changed")
