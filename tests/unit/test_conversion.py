@@ -62,3 +62,17 @@ def test_encrypt_labels_refuses_a_user_who_is_already_converted():
 
     storage.backup_vault.assert_not_called()
     storage.save_vault.assert_not_called()
+
+
+# load_vault() gives None for a vault that is corrupt or fails validation: there is nothing to convert from and
+# nothing safe to back up, so the conversion is refused before any backup or save
+@pytest.mark.unit
+def test_encrypt_labels_refuses_an_unreadable_vault_and_writes_nothing():
+    storage = Storage(load_vault=Mock(return_value=None), save_vault=Mock(),
+                      backup_vault=Mock(return_value="vault_backup.json"))
+
+    with pytest.raises(ConversionAborted, match=r"^the vault could not be read; nothing was changed$"):
+        encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
+
+    storage.backup_vault.assert_not_called()
+    storage.save_vault.assert_not_called()

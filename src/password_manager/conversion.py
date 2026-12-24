@@ -10,10 +10,12 @@ class ConversionAborted(Exception):
 # are encrypted; the password and login tokens are kept as they are, so no password is decrypted. Every other user
 # is saved exactly as loaded: this session has no key for them.
 #
-# A user already in format 2 is refused before anything happens. The backup comes next: it is the only copy with the
-# plain labels, so without one nothing is saved.
+# An unreadable vault and a user already in format 2 are refused before anything happens. The backup comes next:
+# it is the only copy with the plain labels, so without one nothing is saved.
 def encrypt_labels(username, fernet, storage):
     vault = storage.load_vault()
+    if vault is None:
+        raise ConversionAborted("the vault could not be read; nothing was changed")
     if is_format_2(vault[username]):
         raise ConversionAborted(f"'{username}' is already converted; nothing was changed")
     if storage.backup_vault() is None:
