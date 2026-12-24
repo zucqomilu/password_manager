@@ -1,3 +1,4 @@
+from .core import decrypts
 from .entries import is_format_2, seal_entries
 
 
@@ -11,14 +12,20 @@ class ConversionAborted(Exception):
 # is saved exactly as loaded: this session has no key for them. A user with no entries yet becomes an empty format-2
 # user, so their first entry is sealed from the start.
 #
-# An unreadable vault and a user already in format 2 are refused before anything happens. The backup comes next:
-# it is the only copy with the plain labels, so without one nothing is saved.
+# An unreadable vault, a user already in format 2 and entries whose password or login does not decrypt with this
+# key are refused before anything happens: sealing those labels would split the entries across two keys. The backup
+# comes next: it is the only copy with the plain labels, so without one nothing is saved.
 def encrypt_labels(username, fernet, storage):
     vault = storage.load_vault()
     if vault is None:
         raise ConversionAborted("the vault could not be read; nothing was changed")
     if is_format_2(vault.get(username, {})):
         raise ConversionAborted(f"'{username}' is already converted; nothing was changed")
+    undecryptable = [label for label, entry in vault.get(username, {}).items()
+                     if not all(decrypts(fernet, entry[field]) for field in ("password", "login") if field in entry)]
+    if undecryptable:
+        raise ConversionAborted(f"these entries do not decrypt with your key: {', '.join(undecryptable)}; "
+                                "nothing was changed")
     if storage.backup_vault() is None:
         raise ConversionAborted("the vault could not be backed up; nothing was changed")
     storage.save_vault({**vault, username: seal_entries(vault.get(username, {}), {}, fernet)})

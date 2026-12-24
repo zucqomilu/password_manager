@@ -10,15 +10,17 @@ from password_manager.storage import Storage
 
 # pm encrypt-labels converts only the logged-in user: alice's entries (a version included) are sealed with her key
 # and open back to the same labels, password and login tokens and tags, while bob, whose key alice's session does not
-# have, is saved exactly as he was. The password and login values are placeholders; nothing here is a real token.
+# have, is saved exactly as he was. alice's tokens are of test placeholders under a throwaway key, as they must
+# decrypt; bob's are placeholder strings, since nothing of his is ever decrypted.
 @pytest.mark.unit
 def test_encrypt_labels_converts_the_logged_in_user_only_and_leaves_other_users_as_they_were():
     fernet = Fernet(Fernet.generate_key())
+    pw_1, pw_2, login = (fernet.encrypt(value).decode() for value in (b"test-only-1", b"test-only-2", b"alice@example.com"))
     bob = {"bank": {"password": "token-pw-9", "tags": ["money"]}}
     storage = Storage(load_vault=Mock(return_value={
         "alice": {
-            "github": {"password": "token-pw-2", "login": "token-login-1", "tags": ["work", "code"]},
-            "github__v1": {"password": "token-pw-1", "login": "token-login-1"},
+            "github": {"password": pw_2, "login": login, "tags": ["work", "code"]},
+            "github__v1": {"password": pw_1, "login": login},
         },
         "bob": bob,
     }), save_vault=Mock(), backup_vault=Mock(return_value="vault_backup.json"))
@@ -28,8 +30,8 @@ def test_encrypt_labels_converts_the_logged_in_user_only_and_leaves_other_users_
     saved = storage.save_vault.call_args.args[0]
     assert saved["alice"]["format"] == 2
     assert open_entries(saved["alice"], fernet) == {
-        "github": {"password": "token-pw-2", "login": "token-login-1", "tags": ["work", "code"]},
-        "github__v1": {"password": "token-pw-1", "login": "token-login-1", "tags": []},
+        "github": {"password": pw_2, "login": login, "tags": ["work", "code"]},
+        "github__v1": {"password": pw_1, "login": login, "tags": []},
     }
     assert saved["bob"] == bob
 
@@ -38,11 +40,12 @@ def test_encrypt_labels_converts_the_logged_in_user_only_and_leaves_other_users_
 # there was nothing to copy or it failed, and encrypt_labels() stops before saving anything
 @pytest.mark.unit
 def test_encrypt_labels_stops_and_writes_nothing_when_the_vault_cannot_be_backed_up():
-    storage = Storage(load_vault=Mock(return_value={"alice": {"github": {"password": "token-pw-1"}}}),
+    fernet = Fernet(Fernet.generate_key())
+    storage = Storage(load_vault=Mock(return_value={"alice": {"github": {"password": fernet.encrypt(b"test-only-1").decode()}}}),
                       save_vault=Mock(), backup_vault=Mock(return_value=None))
 
     with pytest.raises(ConversionAborted, match=r"^the vault could not be backed up; nothing was changed$"):
-        encrypt_labels("alice", Fernet(Fernet.generate_key()), storage)
+        encrypt_labels("alice", fernet, storage)
 
     storage.backup_vault.assert_called_once_with()
     storage.save_vault.assert_not_called()
