@@ -1,12 +1,14 @@
 import io
 import os
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import argcomplete
 import pytest
 
 from password_manager.cli import main
+from password_manager.entries import seal_entries
+from password_manager.session import SessionLocked, load_session
 
 
 # Set the environment a shell sets when Tab is pressed on `line`.
@@ -40,7 +42,7 @@ def complete(line):
 @pytest.mark.unit
 def test_completing_pm_lists_all_subcommands():
     assert [word for word in complete("pm ") if not word.startswith("-")] == [
-        "register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "passwd", "export-kdbx", "db", "completion",
+        "register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "encrypt-labels", "passwd", "export-kdbx", "db", "completion",
     ]
 
 
@@ -83,9 +85,53 @@ def test_label_completion_offers_nothing_when_vault_cannot_be_loaded():
         assert [word for word in complete("pm get ") if not word.startswith("-")] == []
 
 
+# A format-2 user's labels are tokens in vault.json, so they complete only through the session: the logged-in user's
+# labels are decrypted with the session's cipher (here the fixture's Fernet in its place), versions still hidden.
+# bob, still in the old format, completes from plain text as before.
+@pytest.mark.unit
+def test_label_completion_decrypts_a_format_2_users_labels_through_the_session(fernet):
+    vault = {
+        "alice": seal_entries({
+            "github": {"password": fernet.encrypt(b"test-only-1").decode()},
+            "github__v1": {"password": fernet.encrypt(b"test-only-0").decode()},
+            "gitlab": {"password": fernet.encrypt(b"test-only-2").decode()},
+        }, {}, fernet),
+        "bob": {"bank": {"password": fernet.encrypt(b"test-only-3").decode()}},
+    }
+    with patch("password_manager.cli.load_vault", return_value=vault), \
+         patch("password_manager.cli.load_session", return_value=("alice", fernet)):
+        assert [word for word in complete("pm get ") if not word.startswith("-")] == ["github", "gitlab", "bank"]
+
+
+# Tab must never ask for a password: with no session (no agent answers STATUS), or one that locks while the labels are
+# decrypted (the TTL running out between STATUS and DECRYPT), alice's format-2 labels are simply not offered, bob's
+# plain ones still are, nothing is printed and no prompt is shown
+@pytest.mark.unit
+@pytest.mark.parametrize("session", [
+    {"send_request": Mock(return_value=None)},
+    {"load_session": Mock(return_value=("alice", Mock(decrypt=Mock(side_effect=SessionLocked))))},
+], ids=["no session", "locked while decrypting"])
+def test_completion_offers_nothing_for_a_format_2_user_when_the_session_is_locked_and_never_prompts(session, fernet,
+                                                                                                     capsys):
+    vault = {
+        "alice": seal_entries({"github": {"password": fernet.encrypt(b"test-only-1").decode(), "tags": ["work"]}},
+                              {}, fernet),
+        "bob": {"bank": {"password": fernet.encrypt(b"test-only-3").decode(), "tags": ["money"]}},
+    }
+    with patch("password_manager.cli.load_vault", return_value=vault), \
+         patch("password_manager.agent.send_request", session.get("send_request", Mock(return_value=None))), \
+         patch("password_manager.cli.load_session", session.get("load_session", load_session)), \
+         patch("builtins.input") as mock_input, patch("getpass.getpass") as mock_getpass:
+        assert [word for word in complete("pm get ") if not word.startswith("-")] == ["bank "]
+        assert complete("pm list --tag ") == ["money "]
+    assert capsys.readouterr().out == ""
+    mock_input.assert_not_called()
+    mock_getpass.assert_not_called()
+
+
 @pytest.mark.unit
 def test_completion_offers_options_only_after_a_dash_is_typed():
-    assert complete("pm ") == ["register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "passwd", "export-kdbx", "db", "completion"]
+    assert complete("pm ") == ["register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "encrypt-labels", "passwd", "export-kdbx", "db", "completion"]
     assert complete("pm -") == ["-h", "--help"]
 
 
@@ -132,6 +178,28 @@ def test_tag_completes_tags_from_vault(line, valid_vault):
          patch("cryptography.fernet.Fernet.decrypt") as mock_decrypt:
         assert complete(line) == ["work", "dev", "social"]
         mock_decrypt.assert_not_called()
+
+
+# A format-2 user's tags are tokens too, so they complete through the session like the labels: --tag offers the
+# logged-in user's tags decrypted (bob's plain ones after them), and remove's --tag only those of the label typed,
+# found by its decrypted label
+@pytest.mark.unit
+@pytest.mark.parametrize("line, expected", [
+    ("pm set github --tag ", ["work", "dev", "social", "money"]),
+    ("pm list --tag ", ["work", "dev", "social", "money"]),
+    ("pm remove twitter --tag ", ["social", "work"]),
+])
+def test_tag_completion_decrypts_a_format_2_users_tags_through_the_session(line, expected, fernet):
+    vault = {
+        "alice": seal_entries({
+            "github": {"password": fernet.encrypt(b"test-only-1").decode(), "tags": ["work", "dev"]},
+            "twitter": {"password": fernet.encrypt(b"test-only-2").decode(), "tags": ["social", "work"]},
+        }, {}, fernet),
+        "bob": {"bank": {"password": fernet.encrypt(b"test-only-3").decode(), "tags": ["money"]}},
+    }
+    with patch("password_manager.cli.load_vault", return_value=vault), \
+         patch("password_manager.cli.load_session", return_value=("alice", fernet)):
+        assert complete(line) == expected
 
 
 @pytest.mark.unit

@@ -5,15 +5,17 @@ import re
 
 import psycopg
 import pytest
+from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 
-from password_manager import storage
+from password_manager import postgres_storage, storage
 from password_manager.postgres_storage import (
     EntryRow, UserRow, apply_migrations, backup_vault, connect, export_json, fetch_entry, fetch_user, import_json, insert_user,
     load_vault, save_vault, upsert_entry, user_record_to_row, verify_import,
 )
 from password_manager.user import authenticate_user
+from password_manager.entries import seal_entries
 
 
 # A placeholder in the shape validate_vault() accepts for a Fernet token (url-safe base64); it encrypts nothing
@@ -30,7 +32,7 @@ def connection(postgres_database):
         yield connection
 
 
-# The four tables the rows map to, plus the table that records which migrations have run
+# The tables the rows map to (old format and format 2), plus the table that records which migrations have run
 @pytest.mark.integration
 def test_apply_migrations_creates_the_schema_on_an_empty_database(postgres_database):
     with psycopg.connect(postgres_database) as connection:
@@ -38,8 +40,33 @@ def test_apply_migrations_creates_the_schema_on_an_empty_database(postgres_datab
         tables = {row[0] for row in connection.execute(
             "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")}
         versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    assert tables == {"users", "entries", "tags", "password_history", "schema_migrations"}
-    assert versions == [1]
+    assert tables == {"users", "entries", "tags", "password_history", "format_2_users", "sealed_entries", "sealed_tags",
+                      "schema_migrations"}
+    assert versions == [1, 2]
+
+
+# Format 2 in Postgres: a database already at migration 1, with alice's old-format rows in it, gets the tables for
+# encrypted entries keyed by (username, id), with no plain label anywhere in their keys: format_2_users marks who is
+# converted (a converted user with no entries yet is still format 2), sealed_entries holds the label, password and
+# login tokens, sealed_tags each tag token at its position. The old tables and rows stay, as other users still use them.
+@pytest.mark.integration
+def test_migration_2_adds_encrypted_entry_tables_keyed_by_id_and_keeps_the_old_ones(postgres_database):
+    with psycopg.connect(postgres_database) as connection:
+        with patch.object(postgres_storage, "MIGRATIONS", postgres_storage.MIGRATIONS[:1]):
+            apply_migrations(connection)
+        upsert_entry(connection, EntryRow("alice", "github", token("pw-1"), None))
+        apply_migrations(connection)
+        keys = {table: [row[0] for row in connection.execute(
+            "SELECT kcu.column_name FROM information_schema.table_constraints tc "
+            "JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = tc.constraint_name "
+            "WHERE tc.table_name = %s AND tc.constraint_type = 'PRIMARY KEY' ORDER BY kcu.ordinal_position", (table,))]
+            for table in ("format_2_users", "sealed_entries", "sealed_tags")}
+        versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")]
+        github = fetch_entry(connection, "alice", "github")
+    assert keys == {"format_2_users": ["username"], "sealed_entries": ["username", "id"],
+                    "sealed_tags": ["username", "id", "position"]}
+    assert versions == [1, 2]
+    assert github == EntryRow("alice", "github", token("pw-1"), None)
 
 
 # pm migrates on every connection, so a second run must leave the schema and the stored rows exactly as they were
@@ -50,9 +77,9 @@ def test_apply_migrations_is_a_no_op_when_the_schema_is_current(postgres_databas
         connection.execute("INSERT INTO users VALUES ('alice', 'salt', 2, 64, 2, 'wrapped')")
         apply_migrations(connection)
         users = connection.execute("SELECT username FROM users").fetchall()
-        versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations")]
+        versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")]
     assert users == [("alice",)]
-    assert versions == [1]
+    assert versions == [1, 2]
 
 
 # A real v2 record (the fixture's tiny Argon2id costs) goes in as a row and comes back field for field, so login can
@@ -81,9 +108,9 @@ def test_connect_opens_get_database_url_and_applies_the_migrations(postgres_data
     monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
     with connect() as connection:
         database = connection.execute("SELECT current_database()").fetchone()[0]
-        versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations")]
+        versions = [row[0] for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")]
     assert postgres_database.startswith(f"postgresql:///{database}?")
-    assert versions == [1]
+    assert versions == [1, 2]
 
 
 # The Storage pair core.py calls. Users stay in users.json, so the vault's users have no rows in the users table.
@@ -99,6 +126,27 @@ def test_save_vault_stores_a_vault_that_load_vault_returns_unchanged(postgres_da
             "old-bank__v1": {"password": token("pw-30")},
         },
         "bob": {"bank": {"password": token("pw-40"), "login": token("login-3")}},
+    }
+    save_vault(vault)
+    assert load_vault() == vault
+
+
+# Format 2 in Postgres: save_vault() and load_vault() carry a format-2 user beside an old-format one. alice's entries
+# come back under the same ids with the very same tokens (label, password, login, tags in order, and a version, which
+# is an ordinary entry in format 2), carol stays format 2 with no entries yet, and bob keeps his old-format rows.
+@pytest.mark.integration
+def test_save_vault_and_load_vault_round_trip_a_format_2_user_and_an_old_format_user_together(postgres_database,
+                                                                                              monkeypatch):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    fernet = Fernet(Fernet.generate_key())
+    vault = {
+        "alice": seal_entries({
+            "github": {"password": token("pw-2"), "login": token("login-1"), "tags": ["work", "dev", "code"]},
+            "github__v1": {"password": token("pw-1"), "login": token("login-1")},
+            "mail": {"password": token("pw-3")},
+        }, {}, fernet),
+        "carol": {"format": 2, "entries": {}},
+        "bob": {"bank": {"password": token("pw-40"), "login": token("login-3"), "tags": ["money"]}},
     }
     save_vault(vault)
     assert load_vault() == vault
@@ -197,6 +245,26 @@ def test_import_json_refuses_to_import_into_a_non_empty_database(postgres_databa
     monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
     vault = {"alice": {"github": {"password": token("pw-1")}}}
     import_json(make_v2_user("alice"), vault)
+    with pytest.raises(ValueError, match=r"^The database already holds a vault; pm db import only fills an empty database$"):
+        import_json(make_v2_user("bob"), {"bob": {"bank": {"password": token("pw-2")}}})
+    assert load_vault() == vault
+    with connect() as connection:
+        assert fetch_user(connection, "bob") is None
+
+
+# Format 2 in Postgres: a database whose vault came from save_vault() (pm under PM_STORAGE=postgres) has no users
+# rows, and a format-2 user has no rows in entries or password_history either. The import is still refused, with
+# the database left as it was: for alice with sealed entries, and for carol, converted with no entries yet.
+@pytest.mark.integration
+@pytest.mark.parametrize("username, entries", [
+    ("alice", {"github": {"password": token("pw-1"), "tags": ["work"]}}),
+    ("carol", {}),
+])
+def test_import_json_refuses_a_database_that_holds_only_format_2_users(postgres_database, monkeypatch, make_v2_user,
+                                                                      username, entries):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    vault = {username: seal_entries(entries, {}, Fernet(Fernet.generate_key()))}
+    save_vault(vault)
     with pytest.raises(ValueError, match=r"^The database already holds a vault; pm db import only fills an empty database$"):
         import_json(make_v2_user("bob"), {"bob": {"bank": {"password": token("pw-2")}}})
     assert load_vault() == vault

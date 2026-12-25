@@ -2,6 +2,7 @@ import pytest, logging, base64
 from cryptography.fernet import Fernet
 from ..conftest import b64
 from password_manager.crypto import wrap_data_key
+from password_manager.entries import seal_entries
 from password_manager.validate_storage import validate_users, validate_vault, is_valid_base64
 
 
@@ -252,6 +253,71 @@ def test_validate_users_wrong_decoded_length(caplog, valid_user, val):
 @pytest.mark.unit
 def test_validate_vault_valid(valid_vault):
     assert validate_vault(valid_vault) is True
+
+
+# --- Format 2 next to the old format ---
+# Until every user runs pm encrypt-labels, a vault holds both shapes: alice's entries under random ids with their
+# label and tags as tokens, bob's {label: entry} as today. Every load and save goes through validate_vault, so it
+# must accept both, or a converted user would lock everyone out of the vault.
+@pytest.mark.unit
+def test_validate_vault_accepts_format_2_and_old_format_users_side_by_side(valid_vault, fernet):
+    alice = seal_entries(valid_vault["alice"], {}, fernet)
+
+    assert validate_vault({"alice": alice, "bob": valid_vault["alice"]}) is True
+
+
+# --- A format-2 entry must keep its label and tags encrypted ---
+# The point of format 2 is that no label or tag is in plain text, so a file that has one (a hand edit, a bug, an
+# entry without a label) is refused rather than loaded. "work" is itself valid base64, so the check is for a Fernet
+# token, not for base64. The log names the entry's id, never what the label or tag says.
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [
+    {"label": None},
+    {"label": "github"},
+    {"tags": ["work"]},
+], ids=["no label", "plain-text label", "plain-text tag"])
+def test_validate_vault_refuses_a_format_2_entry_without_a_label_token_or_with_plain_text_tags(
+        caplog, valid_vault, fernet, change):
+    alice = seal_entries(valid_vault["alice"], {}, fernet)
+    [(entry_id, entry), *_] = alice["entries"].items()
+    changed = {field: value for field, value in {**entry, **change}.items() if value is not None}
+
+    assert validate_vault({"alice": {**alice, "entries": {**alice["entries"], entry_id: changed}}}) is False
+    assert f"Vault entry 'alice:{entry_id}'" in caplog.text
+    assert not [word for word in ("github", "work") if word in caplog.text]
+
+
+# --- A format-2 entry's password and login are checked as in the old format ---
+# Sealing keeps the password and login tokens as they are, so a format-2 entry must pass the same checks an
+# old-format one does: a broken password or login is refused at load, naming only the entry's id.
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [
+    {"password": "this is not base64!"},
+    {"login": "this is not base64!"},
+], ids=["password", "login"])
+def test_validate_vault_refuses_a_format_2_entry_whose_password_or_login_is_not_base64(
+        caplog, valid_vault, fernet, change):
+    alice = seal_entries(valid_vault["alice"], {}, fernet)
+    [(entry_id, entry), *_] = alice["entries"].items()
+
+    assert validate_vault({"alice": {**alice, "entries": {**alice["entries"], entry_id: {**entry, **change}}}}) is False
+    assert f"Vault entry 'alice:{entry_id}' has invalid base64 {next(iter(change))}." in caplog.text
+
+
+# --- A format-2 user has exactly its format and its entries ---
+# Anything else is damage, refused at load rather than half read: a format of 2.0 is not format 2, an entries that is
+# not a dict must give False instead of crashing the load, and a field next to the two would be dropped by the next
+# save without anyone seeing it.
+@pytest.mark.unit
+@pytest.mark.parametrize("user", [
+    {"format": 2.0, "entries": {}},
+    {"format": 2, "entries": []},
+    {"format": 2, "entries": "github"},
+    {"format": 2, "entries": {}, "note": "left over"},
+], ids=["format 2.0", "entries a list", "entries a string", "another field"])
+def test_validate_vault_refuses_a_format_2_user_with_a_bad_format_entries_or_other_fields(caplog, user):
+    assert validate_vault({"alice": user}) is False
+    assert "'alice'" in caplog.text or "'alice:" in caplog.text
 
 
 # --- Multiple users, one invalid ---

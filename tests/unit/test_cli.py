@@ -201,6 +201,7 @@ def test_remove_command_with_tag():
             'github',
             tags=['development'],
             storage=ANY,
+            fernet=b'fernet',
         )
 
 
@@ -218,13 +219,14 @@ def test_remove_command_with_multiple_tags():
             'github',
             tags=['development', 'work'],
             storage=ANY,
+            fernet=b'fernet',
         )
 
 
 @pytest.mark.unit
 def test_verify_command_prints_verification_summary(capsys):
     with patch('password_manager.cli.load_session', return_value=('testuser', b'fernet')), \
-         patch('password_manager.cli.verify_vault', return_value={"ok": 2, "bad_password": ["gitlab"], "bad_login": ["github"]}) as mock_verify_vault:
+         patch('password_manager.cli.verify_vault', return_value={"ok": 2, "bad_password": ["gitlab"], "bad_login": ["github"], "bad_label": [], "same_label": {}}) as mock_verify_vault:
         run_cli_with_args(['prog', 'verify'])
         mock_verify_vault.assert_called_once_with('testuser', b'fernet', storage=ANY)
         assert capsys.readouterr().out == (
@@ -247,13 +249,13 @@ def test_delete_command_calls_delete_label_for_given_label():
     with patch('password_manager.cli.load_session', return_value=('testuser', b'fernet')), \
          patch('password_manager.cli.delete_label') as mock_delete_label:
         run_cli_with_args(['prog', 'delete', 'github'])
-        mock_delete_label.assert_called_once_with('testuser', 'github', storage=ANY)
+        mock_delete_label.assert_called_once_with('testuser', 'github', storage=ANY, fernet=b'fernet')
 
 
 @pytest.mark.unit
 def test_build_parser_returns_parser_with_every_subcommand():
     assert re.search(r"\{(.+?)\}", cli.build_parser().format_help()).group(1).split(",") == [
-        "register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "passwd", "export-kdbx", "db", "completion",
+        "register", "login", "logout", "generate", "set", "get", "remove", "delete", "list", "verify", "rotate-key", "encrypt-labels", "passwd", "export-kdbx", "db", "completion",
     ]
 
 

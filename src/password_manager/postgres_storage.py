@@ -5,6 +5,7 @@ from datetime import datetime
 # A module import: storage imports this module, so its names are only read when called
 from . import storage
 from .constants import get_database_url, get_vault
+from .entries import is_format_2, open_entries
 from .logger import logger
 from .validate_storage import validate_vault
 
@@ -40,11 +41,34 @@ class HistoryRow:
     login: str | None
 
 
+# A format-2 entry under its random id. label, password and login are all Fernet tokens; only the id is in the clear.
+@dataclass(frozen=True)
+class SealedRow:
+    username: str
+    id: str
+    label: str
+    password: str
+    login: str | None
+
+
+# A tag token of a format-2 entry, at its position in the entry's list
+@dataclass(frozen=True)
+class SealedTagRow:
+    username: str
+    id: str
+    position: int
+    tag: str
+
+
+# The format-2 fields default to empty, so a vault with only old-format users needs none of them
 @dataclass(frozen=True)
 class VaultRows:
     entries: tuple
     tags: tuple
     history: tuple
+    format_2_users: tuple = ()
+    sealed: tuple = ()
+    sealed_tags: tuple = ()
 
 
 # History rows have no tags: refuse such a vault rather than drop them
@@ -56,9 +80,22 @@ def check_untagged_versions(vault):
                          f"remove them with `pm remove {tagged[0]} --tag {' '.join(tagged[1])}` first")
 
 
+# Old-format users go to entries, tags and history as before; format-2 users go to the sealed tables, their tokens
+# copied as they are (nothing is decrypted here)
 def vault_to_rows(vault):
+    return split_rows({username: user for username, user in vault.items() if not is_format_2(user)},
+                      {username: user for username, user in vault.items() if is_format_2(user)})
+
+
+def split_rows(vault, sealed):
     check_untagged_versions(vault)
     return VaultRows(
+        format_2_users=tuple(sealed),
+        sealed=tuple(SealedRow(username, entry_id, entry["label"], entry["password"], entry.get("login"))
+                     for username, user in sealed.items() for entry_id, entry in user["entries"].items()),
+        sealed_tags=tuple(SealedTagRow(username, entry_id, position, tag)
+                          for username, user in sealed.items() for entry_id, entry in user["entries"].items()
+                          for position, tag in enumerate(entry["tags"])),
         entries=tuple(
             EntryRow(username, label, entry["password"], entry.get("login"))
             for username, labels in vault.items() for label, entry in labels.items() if not VERSIONED_LABEL.match(label)
@@ -101,6 +138,13 @@ def rows_to_vault(rows):
                for row in rows.history if row.username == username},
         }
         for username in dict.fromkeys(row.username for row in (*rows.entries, *rows.history))
+    } | {
+        username: {"format": 2, "entries": {
+            row.id: {"label": row.label, **entry_fields(row.password, row.login),
+                     "tags": [tag.tag for tag in sorted(rows.sealed_tags, key=lambda tag: tag.position)
+                              if (tag.username, tag.id) == (username, row.id)]}
+            for row in rows.sealed if row.username == username}}
+        for username in rows.format_2_users
     }
 
 
@@ -150,6 +194,21 @@ MIGRATIONS = (
         """CREATE TABLE password_history (
             username text NOT NULL, label text NOT NULL, version integer NOT NULL CHECK (version > 0),
             password text NOT NULL, login text, PRIMARY KEY (username, label, version))""",
+    )),
+    # Format-2 vaults: only the random id is in the clear; label, password, login and tags are Fernet tokens, so no
+    # plain label or tag ends up in a key or an index. The old tables and their rows are left as they are.
+    (2, (
+        # Marks a converted user, so one with no entries yet still loads as format 2
+        "CREATE TABLE format_2_users (username text PRIMARY KEY)",
+        # Versions are ordinary entries here: their label is a token like any other
+        """CREATE TABLE sealed_entries (
+            username text NOT NULL, id text NOT NULL, label text NOT NULL,
+            password text NOT NULL, login text, PRIMARY KEY (username, id))""",
+        # Every tag token differs, so duplicates cannot be refused here; they are dropped before sealing
+        """CREATE TABLE sealed_tags (
+            username text NOT NULL, id text NOT NULL, position integer NOT NULL, tag text NOT NULL,
+            PRIMARY KEY (username, id, position),
+            FOREIGN KEY (username, id) REFERENCES sealed_entries ON DELETE CASCADE)""",
     )),
 )
 
@@ -221,6 +280,9 @@ def save_vault(data):
         connection.execute("DELETE FROM tags")
         connection.execute("DELETE FROM password_history")
         connection.execute("DELETE FROM entries")
+        connection.execute("DELETE FROM sealed_tags")
+        connection.execute("DELETE FROM sealed_entries")
+        connection.execute("DELETE FROM format_2_users")
         insert_vault_rows(connection, rows)
 
 
@@ -233,6 +295,13 @@ def insert_vault_rows(connection, rows):
     connection.cursor().executemany(
         "INSERT INTO password_history (username, label, version, password, login) VALUES (%s, %s, %s, %s, %s)",
         [(row.username, row.label, row.version, row.password, row.login) for row in rows.history])
+    connection.cursor().executemany("INSERT INTO format_2_users (username) VALUES (%s)",
+                                    [(username,) for username in rows.format_2_users])
+    connection.cursor().executemany(
+        "INSERT INTO sealed_entries (username, id, label, password, login) VALUES (%s, %s, %s, %s, %s)",
+        [(row.username, row.id, row.label, row.password, row.login) for row in rows.sealed])
+    connection.cursor().executemany("INSERT INTO sealed_tags (username, id, position, tag) VALUES (%s, %s, %s, %s)",
+                                    [(row.username, row.id, row.position, row.tag) for row in rows.sealed_tags])
 
 
 # users.json and vault.json into the database, all or nothing. Every record and label is converted before connecting,
@@ -241,8 +310,11 @@ def import_json(users, vault):
     user_rows = tuple(user_record_to_row(username, record) for username, record in users.items())
     rows = vault_to_rows(vault)
     with connect() as connection, connection.transaction():
+        # The format-2 tables too: a vault saved under PM_STORAGE=postgres has no users rows, and a format-2 user
+        # (even one with no entries yet) has rows only in format_2_users and sealed_entries
         if connection.execute("SELECT EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM entries) "
-                              "OR EXISTS (SELECT 1 FROM password_history)").fetchone()[0]:
+                              "OR EXISTS (SELECT 1 FROM password_history) OR EXISTS (SELECT 1 FROM format_2_users) "
+                              "OR EXISTS (SELECT 1 FROM sealed_entries)").fetchone()[0]:
             raise ValueError("The database already holds a vault; pm db import only fills an empty database")
         for row in user_rows:
             insert_user(connection, row)
@@ -251,10 +323,11 @@ def import_json(users, vault):
 
 # Labels of username whose password or login decrypts differently in the database, or that the database lacks.
 # Plaintext is compared in memory only, as pm get does; only labels are returned, never a decrypted value.
+# A format-2 user is opened on both sides first, so entries are matched by their decrypted labels, not by id.
 def verify_import(vault, username, cipher):
-    stored = load_vault().get(username, {})
+    stored = open_entries(load_vault().get(username, {}), cipher)
     return tuple(sorted(
-        label for label, entry in vault.get(username, {}).items()
+        label for label, entry in open_entries(vault.get(username, {}), cipher).items()
         if label not in stored or any(
             decrypt_field(cipher, entry.get(field)) != decrypt_field(cipher, stored[label].get(field))
             for field in ("password", "login"))
@@ -274,6 +347,12 @@ def load_vault():
                 "SELECT username, label, position, tag FROM tags ORDER BY username, label, position")),
             history=tuple(HistoryRow(*row) for row in connection.execute(
                 "SELECT username, label, version, password, login FROM password_history ORDER BY username, label, version")),
+            format_2_users=tuple(row[0] for row in connection.execute(
+                "SELECT username FROM format_2_users ORDER BY username")),
+            sealed=tuple(SealedRow(*row) for row in connection.execute(
+                "SELECT username, id, label, password, login FROM sealed_entries ORDER BY username, id")),
+            sealed_tags=tuple(SealedTagRow(*row) for row in connection.execute(
+                "SELECT username, id, position, tag FROM sealed_tags ORDER BY username, id, position")),
         ))
 
 

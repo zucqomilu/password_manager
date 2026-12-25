@@ -6,7 +6,11 @@ import os
 import pytest
 
 from password_manager import postgres_storage, storage
+from cryptography.fernet import Fernet
+
 from password_manager.cli import main
+from password_manager.entries import seal_entries
+from password_manager.user import authenticate_user
 
 
 # users.json with bob and alice, alice logged in, and her vault.json: github (with a kept version) and gitlab
@@ -37,6 +41,35 @@ def test_main_db_import_imports_verifies_and_reports_counts(set_test_env, postgr
         "Verified alice's entries: 3 of 3 decrypt identically from Postgres\n"
     )
     assert postgres_storage.load_vault() == storage.load_vault()
+    assert {name: open(os.path.join(set_test_env, name), "rb").read() for name in files} == files
+
+
+# Format 2 in Postgres: a vault.json where alice is format 2 goes into an empty database and back out through
+# pm db export unchanged, token for token. Her entries cannot be told apart from kept versions without decrypting
+# every user's labels, so they are counted as encrypted entries; verify opens hers with her session and compares
+# label, password and login of all three. Both JSON files stay byte for byte as they were.
+@pytest.mark.integration
+def test_main_db_import_verify_and_export_carry_a_format_2_user_over_unchanged(set_test_env, postgres_database,
+                                                                              monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("PM_DATABASE_URL", postgres_database)
+    build_json_files(monkeypatch)
+    fernet = Fernet(authenticate_user("alice", "alice_wonderland"))
+    storage.save_vault({"alice": seal_entries(storage.load_vault()["alice"], {}, fernet)})
+    files = {name: open(os.path.join(set_test_env, name), "rb").read() for name in ("users.json", "vault.json")}
+    export_dir = tmp_path / "export"
+    export_dir.mkdir()
+    capsys.readouterr()
+
+    main(["db", "import"])
+    main(["db", "export", str(export_dir)])
+
+    assert capsys.readouterr().out == (
+        "Imported into Postgres: 2 users, 0 entries, 0 kept versions, 3 encrypted entries\n"
+        "Verified alice's entries: 3 of 3 decrypt identically from Postgres\n"
+        f"Exported users.json and vault.json to {export_dir}\n"
+    )
+    assert json.loads((export_dir / "vault.json").read_text()) == storage.load_vault()
+    assert storage.load_vault()["alice"]["format"] == 2
     assert {name: open(os.path.join(set_test_env, name), "rb").read() for name in files} == files
 
 

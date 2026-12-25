@@ -22,7 +22,8 @@ The project is currently intended for **learning and personal use**, with the lo
 * `pm rotate-key` re-encrypts the whole vault under a new data key, with backups first and safe to interrupt
 * `pm passwd` changes the master password without re-encrypting the vault, with a `users.json` backup first
 * `pm export-kdbx` writes your entries to a KeePass file under its own export password, to read them on a phone
-* Shell tab-completion for commands, options, labels and tags (via `argcomplete`), without decrypting anything
+* `pm encrypt-labels` encrypts your labels and tags too, after a backup and a check that every entry decrypts
+* Shell tab-completion for commands, options, labels and tags (via `argcomplete`); encrypted labels and tags complete only while you are logged in
 * Sessions held by a per-user agent process: the data key stays in memory, never on disk or in the keyring
 * Best-effort memory hardening: no core dumps, no memory reads by other processes, the agent's key kept out of swap and zeroed when the session ends
 * 15-minute session expiration, extended each time a password is encrypted or decrypted
@@ -126,6 +127,33 @@ For example:
 ```
 
 The actual encrypted values are not human-readable.
+
+### Encrypted labels and tags (format 2)
+
+In the layout above, labels and tags are plain text: anyone who can read `vault.json`, a backup or the database sees which accounts you have. `pm encrypt-labels` converts your entries to **format 2**, where they are encrypted too:
+
+```json
+{
+    "steve": {
+        "format": 2,
+        "entries": {
+            "Hq3vB0oLk2u6c0bJzWm9Yw": {
+                "label": "encrypted-label",
+                "password": "encrypted-password",
+                "login": "encrypted-login",
+                "tags": ["encrypted-tag", "encrypted-tag"]
+            }
+        }
+    }
+}
+```
+
+* Each entry sits under a **random id**, never derived from the label, so the id cannot confirm a guessed label. Labels and every tag are Fernet tokens under your data key, like the password and login. Fernet uses a fresh IV each time, so two equal tags give different tokens.
+* Old password versions (`github__v1`) are ordinary entries: their label is encrypted like any other.
+* Every command works as before: labels and tags are decrypted in memory with your session's key and encrypted again on save. An entry that did not change keeps its id and tokens.
+* Only your own user is converted. Other users keep their layout until they run `pm encrypt-labels` themselves; old-format and format-2 users live side by side in one vault.
+
+**What format 2 still shows:** your username, how many entries you have, which ones have a login, and roughly how long each label and tag is (a Fernet token grows in 16-byte steps). Backups, exports and copies made **before** the conversion still hold the labels and tags in plain text. See [Encrypt labels and tags](#encrypt-labels-and-tags).
 
 ## Session Management
 
@@ -234,11 +262,11 @@ Example:
 }
 ```
 
-Passwords and login information are encrypted before being written to the vault.
+Passwords and login information are encrypted before being written to the vault. After `pm encrypt-labels`, your labels and tags are encrypted too, in the layout described in [Encrypted labels and tags (format 2)](#encrypted-labels-and-tags-format-2).
 
 ### `vault_backup_*.json`
 
-When an existing password is overwritten, the previous encrypted password is retained under a versioned label and a backup of the vault is created. `pm delete` and `pm rotate-key` also back up the vault first.
+When an existing password is overwritten, the previous encrypted password is retained under a versioned label and a backup of the vault is created. `pm delete`, `pm rotate-key` and `pm encrypt-labels` also back up the vault first. A backup is a copy of the vault as it was, so one made before `pm encrypt-labels` shows your labels and tags in plain text.
 
 Backups use the following naming format (`0600`):
 
@@ -261,8 +289,8 @@ The log contains operational information useful for debugging and auditing appli
 With `PM_STORAGE=postgres` (exactly that value), the vault is read from and saved to a PostgreSQL database instead of `vault.json`. Without it, or with any other value, `pm` uses the JSON files.
 
 * **Only the vault moves.** Users stay in `users.json`: registering and logging in work exactly as before. The database's `users` table is only filled by `pm db import`.
-* **The same encrypted values.** The database holds the same Fernet tokens as `vault.json`, and tags in plain text as before. Nothing is decrypted to store it.
-* **Tables:** `entries` (one row per label), `tags` (one row per tag, in order), `password_history` (one row per `__vN` version), `users` and `schema_migrations`. The schema is created on the first connection.
+* **The same encrypted values.** The database holds the same Fernet tokens as `vault.json`; labels and tags are plain text until you run `pm encrypt-labels`, as in `vault.json`. Nothing is decrypted to store it.
+* **Tables:** `entries` (one row per label), `tags` (one row per tag, in order), `password_history` (one row per `__vN` version), `users` and `schema_migrations`. Format-2 users are in `format_2_users`, `sealed_entries` (one row per entry, keyed by its random id) and `sealed_tags`, which hold only tokens and the id. The schema is created, and later migrated, on the first connection; a migration only adds tables, and existing rows are left as they were.
 * **Whole-vault saves.** Every save rewrites the vault in one transaction, as `vault.json` is rewritten whole, so a failure leaves the previous rows. The same validation as for `vault.json` runs first.
 * **Backups stay JSON.** An overwrite or `pm delete` still writes `vault_backup_YYYYMMDD_HHMMSS_ffffff.json` (`0600`) into the data directory, holding the stored vault.
 * **Connection:** `postgresql:///password_manager` by default: the local socket, with no host and no password, so peer authentication admits your own user. `PM_DATABASE_URL` overrides it. The URL may hold a password, so it is never printed or logged.
@@ -379,7 +407,9 @@ What completes:
 * File and directory names for the path of `export-kdbx`.
 * Nothing for `generate`'s new label, `--password`, `--login` or `--username`, so a file name can never slip into a password.
 
-Labels and tags are read from `vault.json`, where they are stored in plain text. Completion never decrypts anything and never contacts the session agent or reads `users.json`, so it also works (and shows labels) when you are logged out. A damaged vault simply offers no suggestions.
+Labels and tags are read from `vault.json`. Plain-text ones (before `pm encrypt-labels`) complete without decrypting anything, without contacting the session agent and without reading `users.json`, so they also complete when you are logged out.
+
+Encrypted labels and tags complete **only while you are logged in**: only then does completion ask the session agent, and only your own entries are decrypted, in memory, as suggestions. Each Tab press that decrypts counts as activity, so it keeps the session alive like `pm get` does. When you are logged out, or the session runs out mid-Tab, your encrypted labels are simply not offered; Tab never asks for a password and never prints an error. A damaged vault simply offers no suggestions.
 
 With `PM_STORAGE=postgres`, completion still reads `vault.json`, so it suggests labels and tags as of `pm db import`, not ones added in the database since.
 
@@ -401,6 +431,7 @@ delete
 list
 verify
 rotate-key
+encrypt-labels
 passwd
 export-kdbx
 db
@@ -507,7 +538,7 @@ Changing only the login does not create a versioned password entry or vault back
 
 ### Tags
 
-Password entries can be assigned tags to make it easier to organize and filter related accounts. Tags are currently stored as plaintext metadata in the vault.
+Password entries can be assigned tags to make it easier to organize and filter related accounts. Tags are stored as plain text in the vault until you run [`pm encrypt-labels`](#encrypt-labels-and-tags), which encrypts them with your labels.
 
 #### Add tags
 
@@ -763,6 +794,34 @@ Password failed to decrypt: gitlab
 Fix or delete the named entries (`pm verify` lists them too), then rotate again. A rotation that stops on a failed backup or a save that did not take effect prints `Rotation aborted:` and the reason, which says what happened to the keys. A v1 account is asked to run `pm login` once first.
 
 **Older backups and exports keep the old key.** A `vault_backup_*.json` or `pm db export` made before the rotation can only be read with the `users_backup_*.json` from the same time, not with the current `users.json`. Keep them together, or delete them once you no longer need them.
+
+### Encrypt labels and tags
+
+Encrypt your labels and tags, so the vault no longer shows which accounts you have:
+
+```bash
+pm encrypt-labels
+```
+
+You need a logged-in session; the labels are encrypted with your session's key, so no password is asked. Only `y` goes on:
+
+```text
+Encrypt the labels and tags of your entries? A backup is made first. (y/N): y
+Created backup: /home/alice/.local/share/password_manager/vault_backup_20261224_101500_123456.json
+Labels and tags encrypted. Backups and exports made before this still show them in plain text.
+```
+
+Every command works as before afterwards, and `pm verify` also checks that each label and tag decrypts. Other users' entries are not touched. It works the same with `PM_STORAGE=postgres`, where the database's vault is converted in one transaction.
+
+**Before anything is written**, it refuses (and changes nothing) when the vault cannot be read, when you are already converted, when an entry does not decrypt with your key (those labels are named, so a stale key never seals labels it cannot open), or when the backup cannot be made. After saving, the vault is read back: if it did not take the conversion you are told nothing changed, and if it reads back as anything else you are pointed to the backup:
+
+```text
+Conversion aborted: these entries do not decrypt with your key: gitlab; nothing was changed
+```
+
+**There is no command to go back.** The backup made first is the vault as it was, with plain labels; restoring it loses whatever you saved after the conversion. Older versions of `pm` cannot read a format-2 vault, so going back to one means restoring that backup too.
+
+**What stays readable:** backups, `pm db export` copies and KeePass exports made before the conversion, and with `PM_STORAGE=postgres` the `vault.json` frozen at `pm db import`. Delete those you no longer need. A KeePass export made afterwards still shows titles and tags inside the file, under its export password.
 
 ### Change the master password
 

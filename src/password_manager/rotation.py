@@ -1,6 +1,7 @@
 from cryptography.fernet import Fernet
 
 from .crypto import wrap_data_key
+from .entries import is_format_2
 from .session import save_session
 from .storage import backup_users, get_storage, load_users, save_users
 from .user import authenticate_user
@@ -11,16 +12,32 @@ class RotationAborted(Exception):
     pass
 
 
-# Every password and login of username, decrypted with old and encrypted with new; tags and other users unchanged.
-# Pure: the caller decides whether to save, so a failure here leaves nothing written.
+# Every password and login of username, decrypted with old and encrypted with new; other users unchanged. A format-2
+# user's labels and tags are tokens too, so they move to the new key as well and the entries keep their ids; an
+# old-format user's tags are plain text and stay as they are. Pure: the caller decides whether to save, so a failure
+# here (InvalidToken) leaves nothing written.
 def reencrypt_vault(vault, username, old, new):
-    return {user: {label: reencrypt_entry(entry, old, new) for label, entry in entries.items()} if user == username else entries
+    return {user: reencrypt_user(entries, old, new) if user == username else entries
             for user, entries in vault.items()}
 
 
-def reencrypt_entry(entry, old, new):
-    return {field: new.encrypt(old.decrypt(value.encode())).decode() if field in ("password", "login") else value
+def reencrypt_user(user, old, new):
+    return ({**user, "entries": {entry_id: reencrypt_entry(entry, old, new, ("password", "login", "label"), ("tags",))
+                                 for entry_id, entry in user["entries"].items()}}
+            if is_format_2(user) else
+            {label: reencrypt_entry(entry, old, new, ("password", "login"), ()) for label, entry in user.items()})
+
+
+# The fields named in tokens are single tokens, those in token_lists lists of them; anything else is kept as it is
+def reencrypt_entry(entry, old, new, tokens, token_lists):
+    return {field: reencrypt(value, old, new) if field in tokens
+            else [reencrypt(token, old, new) for token in value] if field in token_lists
+            else value
             for field, value in entry.items()}
+
+
+def reencrypt(token, old, new):
+    return new.encrypt(old.decrypt(token.encode())).decode()
 
 
 # Replace username's data key: their entries re-encrypted under a new key, wrapped under the same master password and

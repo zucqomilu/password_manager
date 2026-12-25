@@ -1,6 +1,7 @@
 import logging
 import pytest
-from password_manager.user import register_user, authenticate_user, upgrade_user_record
+from password_manager.user import register_user, authenticate_user, upgrade_user_record, decrypts_with
+from password_manager.entries import seal_entries
 from unittest.mock import Mock, patch
 from cryptography.fernet import Fernet
 from password_manager.crypto import derive_key, unwrap_data_key, wrap_data_key
@@ -206,3 +207,20 @@ def test_authenticate_user_leaves_a_v1_record_untouched_on_a_wrong_password(make
         authenticate_user("alice", "wrongpassword")
     mock_backup.assert_not_called()
     mock_save.assert_not_called()
+
+
+# Login keeps a pending key only when every token of the user decrypts with it. For a format-2 user that includes
+# each label and tag: a key that opens the passwords but not a label would leave the next command unable to read the
+# vault. Here the password is under the key but one label or tag is not.
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["label", "tags"])
+def test_decrypts_with_is_false_for_a_format_2_user_whose_label_or_tag_does_not_decrypt_with_the_key(field):
+    key, other = Fernet.generate_key(), Fernet(Fernet.generate_key())
+    fernet = Fernet(key)
+    user = seal_entries({"github": {"password": fernet.encrypt(b"test-only-pass-1").decode(), "tags": ["work"]}},
+                        {}, fernet)
+    [(entry_id, entry)] = user["entries"].items()
+    foreign = {"label": other.encrypt(b"github").decode(), "tags": [other.encrypt(b"work").decode()]}
+
+    assert decrypts_with(user, key) is True
+    assert decrypts_with({**user, "entries": {entry_id: {**entry, field: foreign[field]}}}, key) is False
