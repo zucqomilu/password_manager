@@ -1,9 +1,11 @@
 import os
 import pty
 import select
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -82,3 +84,36 @@ def test_tab_after_pm_export_kdbx_in_real_bash_offers_file_and_directory_names(t
 
     assert "alice.kdbx" in shown
     assert "Documents/" in shown
+
+
+# The whole path in real processes: the installed pm registers and logs in alice (a real session agent, on a short
+# socket path of its own), saves github and gitlab and converts them with pm encrypt-labels, so vault.json holds
+# neither label in plain text. Tab in a real bash then lists both, decrypted through the agent (after "git", their
+# common prefix, so bash lists them on the second Tab instead of inserting it on the first). Logout sends LOCK at
+# the end, whatever happens. The passwords are test placeholders.
+@pytest.mark.integration
+def test_tab_in_real_bash_completes_a_format_2_label_while_logged_in(tmp_path):
+    socket_dir = tempfile.mkdtemp(prefix="pm-")
+    env = {**os.environ, "PM_DATA_DIR": str(tmp_path / "pm"), "PM_AGENT_SOCKET": os.path.join(socket_dir, "agent.sock"),
+           "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("PM_STORAGE", None)
+
+    def pm(*args, answer=""):
+        return subprocess.run(["pm", *args], env=env, input=answer, capture_output=True, text=True, check=True)
+
+    try:
+        pm("register", "--username", "alice", "--password", "alice_wonderland")
+        pm("login", "--username", "alice", "--password", "alice_wonderland")
+        pm("set", "github", "--password", "test-only-pass-1")
+        pm("set", "gitlab", "--password", "test-only-pass-2")
+        pm("encrypt-labels", answer="y\n")
+        vault = (tmp_path / "pm" / "vault.json").read_text()
+
+        shown = press_tab_twice_in_bash("pm get git", tmp_path, env)
+    finally:
+        pm("logout")
+        shutil.rmtree(socket_dir, ignore_errors=True)
+
+    assert "github" not in vault and "gitlab" not in vault
+    assert "github" in shown
+    assert "gitlab" in shown
