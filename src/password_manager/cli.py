@@ -31,14 +31,18 @@ def readable_users(vault):
     return {username: open_entries(user, session[1]) if is_format_2(user) else user
             for username, user in vault.items() if not is_format_2(user) or (session and session[0] == username)}
 
-# Tab-completion for --tag: tags are plain text in vault.json, so this never decrypts either.
+# Tab-completion for --tag, through readable_users() as for labels: old-format tags are plain text and never
+# decrypted, a format-2 user's only the logged-in user's, through the session.
 # A damaged vault (None) offers nothing; that is safe because completion never saves.
 def complete_tags(**kwargs):
-    return list(dict.fromkeys(tag for entries in (load_vault() or {}).values() for entry in entries.values() for tag in entry.get("tags", [])))
+    return list(dict.fromkeys(tag for entries in readable_users(load_vault() or {}).values()
+                              for entry in entries.values() for tag in entry.get("tags", [])))
 
-# Tab-completion for remove's --tag: only the tags of the label already typed on the command line
+# Tab-completion for remove's --tag: only the tags of the label already typed on the command line, found by its
+# plain (or, for a format-2 user, decrypted) label
 def complete_label_tags(parsed_args, **kwargs):
-    return list(dict.fromkeys(tag for entries in (load_vault() or {}).values() for tag in entries.get(parsed_args.label, {}).get("tags", [])))
+    return list(dict.fromkeys(tag for entries in readable_users(load_vault() or {}).values()
+                              for tag in entries.get(parsed_args.label, {}).get("tags", [])))
 
 # Tab-completion for arguments that must not suggest anything (new labels, passwords, logins, usernames), instead of file names
 def no_completions(**kwargs):

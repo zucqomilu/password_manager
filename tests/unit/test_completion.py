@@ -153,6 +153,28 @@ def test_tag_completes_tags_from_vault(line, valid_vault):
         mock_decrypt.assert_not_called()
 
 
+# A format-2 user's tags are tokens too, so they complete through the session like the labels: --tag offers the
+# logged-in user's tags decrypted (bob's plain ones after them), and remove's --tag only those of the label typed,
+# found by its decrypted label
+@pytest.mark.unit
+@pytest.mark.parametrize("line, expected", [
+    ("pm set github --tag ", ["work", "dev", "social", "money"]),
+    ("pm list --tag ", ["work", "dev", "social", "money"]),
+    ("pm remove twitter --tag ", ["social", "work"]),
+])
+def test_tag_completion_decrypts_a_format_2_users_tags_through_the_session(line, expected, fernet):
+    vault = {
+        "alice": seal_entries({
+            "github": {"password": fernet.encrypt(b"test-only-1").decode(), "tags": ["work", "dev"]},
+            "twitter": {"password": fernet.encrypt(b"test-only-2").decode(), "tags": ["social", "work"]},
+        }, {}, fernet),
+        "bob": {"bank": {"password": fernet.encrypt(b"test-only-3").decode(), "tags": ["money"]}},
+    }
+    with patch("password_manager.cli.load_vault", return_value=vault), \
+         patch("password_manager.cli.load_session", return_value=("alice", fernet)):
+        assert complete(line) == expected
+
+
 @pytest.mark.unit
 def test_tag_completion_offers_nothing_when_vault_cannot_be_loaded():
     with patch("password_manager.cli.load_vault", return_value=None):
