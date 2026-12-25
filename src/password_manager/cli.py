@@ -16,11 +16,20 @@ from .kdbx import export_kdbx
 from .entries import is_format_2, open_entries
 from .storage import get_storage, load_users, load_vault
 
-# Tab-completion for label arguments: label names are plain text in vault.json,
-# so this never decrypts and never touches the keyring session or users.json.
-# A damaged vault (None) offers nothing; that is safe because completion never saves.
+# Tab-completion for label arguments. Old-format labels are plain text in vault.json, read without decrypting and
+# without touching the session or users.json. A format-2 user's labels are tokens: only when the vault has one is the
+# session asked, and only the logged-in user's labels are decrypted, in memory, as candidates (each decryption counts
+# as activity for the agent's TTL, as pm get does). A damaged vault (None) offers nothing; completion never saves.
 def complete_labels(**kwargs):
-    return list(dict.fromkeys(label for entries in (load_vault() or {}).values() for label in entries if not is_versioned_backup(label)))
+    return list(dict.fromkeys(label for entries in readable_users(load_vault() or {}).values() for label in entries
+                              if not is_versioned_backup(label)))
+
+# The vault as completion may show it: old-format users as they are, the logged-in user opened if in format 2, and
+# any other format-2 user left out, since this session has no key for them
+def readable_users(vault):
+    session = load_session() if any(map(is_format_2, vault.values())) else None
+    return {username: open_entries(user, session[1]) if is_format_2(user) else user
+            for username, user in vault.items() if not is_format_2(user) or (session and session[0] == username)}
 
 # Tab-completion for --tag: tags are plain text in vault.json, so this never decrypts either.
 # A damaged vault (None) offers nothing; that is safe because completion never saves.

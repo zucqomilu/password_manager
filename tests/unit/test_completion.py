@@ -7,6 +7,7 @@ import argcomplete
 import pytest
 
 from password_manager.cli import main
+from password_manager.entries import seal_entries
 
 
 # Set the environment a shell sets when Tab is pressed on `line`.
@@ -81,6 +82,24 @@ def test_label_completion_hides_versions(valid_vault):
 def test_label_completion_offers_nothing_when_vault_cannot_be_loaded():
     with patch("password_manager.cli.load_vault", return_value=None):
         assert [word for word in complete("pm get ") if not word.startswith("-")] == []
+
+
+# A format-2 user's labels are tokens in vault.json, so they complete only through the session: the logged-in user's
+# labels are decrypted with the session's cipher (here the fixture's Fernet in its place), versions still hidden.
+# bob, still in the old format, completes from plain text as before.
+@pytest.mark.unit
+def test_label_completion_decrypts_a_format_2_users_labels_through_the_session(fernet):
+    vault = {
+        "alice": seal_entries({
+            "github": {"password": fernet.encrypt(b"test-only-1").decode()},
+            "github__v1": {"password": fernet.encrypt(b"test-only-0").decode()},
+            "gitlab": {"password": fernet.encrypt(b"test-only-2").decode()},
+        }, {}, fernet),
+        "bob": {"bank": {"password": fernet.encrypt(b"test-only-3").decode()}},
+    }
+    with patch("password_manager.cli.load_vault", return_value=vault), \
+         patch("password_manager.cli.load_session", return_value=("alice", fernet)):
+        assert [word for word in complete("pm get ") if not word.startswith("-")] == ["github", "gitlab", "bank"]
 
 
 @pytest.mark.unit
