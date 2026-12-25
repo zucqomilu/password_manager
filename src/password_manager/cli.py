@@ -28,8 +28,16 @@ def complete_labels(**kwargs):
 # any other format-2 user left out, since this session has no key for them
 def readable_users(vault):
     session = load_session() if any(map(is_format_2, vault.values())) else None
-    return {username: open_entries(user, session[1]) if is_format_2(user) else user
+    return {username: opened_for_completion(user, session[1]) if is_format_2(user) else user
             for username, user in vault.items() if not is_format_2(user) or (session and session[0] == username)}
+
+# A session that locks mid-Tab (the TTL running out), a label under another key or two entries with one label: the
+# user's candidates are dropped instead. Tab never prompts or prints, and completion never saves, so nothing is lost.
+def opened_for_completion(user, cipher):
+    try:
+        return open_entries(user, cipher)
+    except (SessionLocked, InvalidToken, ValueError):
+        return {}
 
 # Tab-completion for --tag, through readable_users() as for labels: old-format tags are plain text and never
 # decrypted, a format-2 user's only the logged-in user's, through the session.

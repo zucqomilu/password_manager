@@ -1,13 +1,14 @@
 import io
 import os
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import argcomplete
 import pytest
 
 from password_manager.cli import main
 from password_manager.entries import seal_entries
+from password_manager.session import SessionLocked, load_session
 
 
 # Set the environment a shell sets when Tab is pressed on `line`.
@@ -100,6 +101,32 @@ def test_label_completion_decrypts_a_format_2_users_labels_through_the_session(f
     with patch("password_manager.cli.load_vault", return_value=vault), \
          patch("password_manager.cli.load_session", return_value=("alice", fernet)):
         assert [word for word in complete("pm get ") if not word.startswith("-")] == ["github", "gitlab", "bank"]
+
+
+# Tab must never ask for a password: with no session (no agent answers STATUS), or one that locks while the labels are
+# decrypted (the TTL running out between STATUS and DECRYPT), alice's format-2 labels are simply not offered, bob's
+# plain ones still are, nothing is printed and no prompt is shown
+@pytest.mark.unit
+@pytest.mark.parametrize("session", [
+    {"send_request": Mock(return_value=None)},
+    {"load_session": Mock(return_value=("alice", Mock(decrypt=Mock(side_effect=SessionLocked))))},
+], ids=["no session", "locked while decrypting"])
+def test_completion_offers_nothing_for_a_format_2_user_when_the_session_is_locked_and_never_prompts(session, fernet,
+                                                                                                     capsys):
+    vault = {
+        "alice": seal_entries({"github": {"password": fernet.encrypt(b"test-only-1").decode(), "tags": ["work"]}},
+                              {}, fernet),
+        "bob": {"bank": {"password": fernet.encrypt(b"test-only-3").decode(), "tags": ["money"]}},
+    }
+    with patch("password_manager.cli.load_vault", return_value=vault), \
+         patch("password_manager.agent.send_request", session.get("send_request", Mock(return_value=None))), \
+         patch("password_manager.cli.load_session", session.get("load_session", load_session)), \
+         patch("builtins.input") as mock_input, patch("getpass.getpass") as mock_getpass:
+        assert [word for word in complete("pm get ") if not word.startswith("-")] == ["bank "]
+        assert complete("pm list --tag ") == ["money "]
+    assert capsys.readouterr().out == ""
+    mock_input.assert_not_called()
+    mock_getpass.assert_not_called()
 
 
 @pytest.mark.unit
